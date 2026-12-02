@@ -1,19 +1,19 @@
 {
-  "name": "My Music Player",
-  "short_name": "Music",
+  "name": "BlueWave Music Player",
+  "short_name": "BlueWave",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#0f1115",
-  "theme_color": "#1d4ed8",
+  "background_color": "#070b14",
+  "theme_color": "#0b1324",
   "orientation": "portrait",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%232563eb'/%3E%3Ctext x='96' y='125' font-size='96' text-anchor='middle' fill='white'%3E%E2%99%AB%3C/text%3E%3C/svg%3E",
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%232563eb'/%3E%3Cpath d='M126 52v68a20 20 0 1 1-12-18.3V68L78 76v54a20 20 0 1 1-12-18.3V62l60-10z' fill='%23ffffff'/%3E%3C/svg%3E",
       "sizes": "192x192",
       "type": "image/svg+xml"
     },
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='100' fill='%232563eb'/%3E%3Ctext x='256' y='330' font-size='250' text-anchor='middle' fill='white'%3E%E2%99%AB%3C/text%3E%3C/svg%3E",
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='108' fill='%232563eb'/%3E%3Cpath d='M336 138v182a54 54 0 1 1-32-49V182l-96 22v144a54 54 0 1 1-32-49V166l160-28z' fill='%23ffffff'/%3E%3C/svg%3E",
       "sizes": "512x512",
       "type": "image/svg+xml"
     }
