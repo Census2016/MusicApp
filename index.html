@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f1115" />
+  <title>Local Blue Music Player</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- HOME VIEW: PLAYLISTS -->
+    <section id="home-view" class="view active">
+      <header class="top-bar">
+        <div class="top-bar-left">
+          <span class="app-logo" aria-hidden="true">☰</span>
+          <h1>My Playlists</h1>
+        </div>
+        <div class="top-bar-right">
+          <button id="toggle-search-btn" class="icon-btn" aria-label="Search playlists">🔍</button>
+        </div>
+      </header>
+
+      <div id="home-search-bar" class="search-bar hidden">
+        <input type="text" id="playlist-search-input" placeholder="Search playlists..." />
+      </div>
+
+      <main class="content-area">
+        <div id="playlists-list" class="playlists-list"></div>
+      </main>
+
+      <button id="open-new-playlist-btn" class="fab" aria-label="Add new playlist">+</button>
+    </section>
+
+    <!-- DETAIL VIEW: INSIDE A PLAYLIST -->
+    <section id="playlist-view" class="view">
+      <header class="top-bar blue-header">
+        <div class="top-bar-left">
+          <button id="back-btn" class="icon-btn" aria-label="Back to playlists">←</button>
+          <h1 id="current-playlist-title">Playlist</h1>
+        </div>
+        <div class="top-bar-right">
+          <button id="rename-playlist-btn" class="icon-btn" aria-label="Rename playlist">✎</button>
+          <button id="delete-playlist-btn" class="icon-btn" aria-label="Delete playlist">🗑</button>
+        </div>
+      </header>
+
+      <div class="action-bar">
+        <button id="add-songs-btn" class="primary-pill-btn">+ Add Songs</button>
+        <input type="file" id="audio-file-input" accept="audio/*" multiple class="hidden" />
+        <button id="sort-songs-btn" class="text-btn">⇅ Sort A-Z</button>
+      </div>
+
+      <main class="content-area with-player">
+        <div id="songs-list" class="songs-list"></div>
+      </main>
+    </section>
+
+    <!-- MINI PLAYER BAR -->
+    <footer id="mini-player" class="mini-player hidden">
+      <div class="player-info">
+        <div class="player-text">
+          <div id="player-song-title" class="player-title">Not Playing</div>
+          <div id="player-song-artist" class="player-subtitle">Select a song</div>
+        </div>
+        <div class="player-controls">
+          <button id="prev-btn" class="player-btn" aria-label="Previous">⏮</button>
+          <button id="play-pause-btn" class="player-btn play-btn" aria-label="Play or Pause">▶</button>
+          <button id="next-btn" class="player-btn" aria-label="Next">⏭</button>
+        </div>
+      </div>
+      <div class="progress-container">
+        <span id="current-time" class="time-label">0:00</span>
+        <input type="range" id="seek-bar" min="0" max="100" value="0" />
+        <span id="total-duration" class="time-label">0:00</span>
+      </div>
+      <audio id="audio-element"></audio>
+    </footer>
+  </div>
+
+  <!-- MODAL: CREATE / RENAME PLAYLIST -->
+  <div id="playlist-modal" class="modal hidden">
+    <div class="modal-card">
+      <h2 id="playlist-modal-heading">New Playlist</h2>
+      <input type="text" id="playlist-name-input" placeholder="Playlist name" maxlength="40" />
+      <label class="field-label">Choose Icon</label>
+      <div id="icon-picker" class="icon-picker">
+        <button type="button" class="icon-choice selected" data-icon="🎵">🎵</button>
+        <button type="button" class="icon-choice" data-icon="🏃">🏃</button>
+        <button type="button" class="icon-choice" data-icon="</>">&lt;/&gt;</button>
+        <button type="button" class="icon-choice" data-icon="🎧">🎧</button>
+        <button type="button" class="icon-choice" data-icon="🚗">🚗</button>
+        <button type="button" class="icon-choice" data-icon="🔥">🔥</button>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-playlist-modal" class="secondary-btn">Cancel</button>
+        <button id="save-playlist-modal" class="primary-btn">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
