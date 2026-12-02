@@ -12,6 +12,7 @@ let isShuffled = false;
 let searchQuery = '';
 let selectedIcon = '🎵';
 let activeObjectUrl = null;
+let toastTimer = null;
 
 const audio = new Audio();
 audio.preload = 'metadata';
@@ -78,7 +79,7 @@ function generateId() {
 }
 
 function formatDuration(sec) {
-  if (!sec || isNaN(sec) || !isFinite(sec)) return '--:--';
+  if (!sec || isNaN(sec) || !isFinite(sec)) return '0:00';
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${s < 10 ? '0' : ''}${s}`;
@@ -117,6 +118,17 @@ function getAudioDuration(file) {
   });
 }
 
+function showToast(message) {
+  const toast = document.getElementById('toast');
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.classList.add('hidden');
+  }, 2600);
+}
+
 // --- DOM Elements ---
 const homeView = document.getElementById('home-view');
 const playlistView = document.getElementById('playlist-view');
@@ -148,6 +160,8 @@ const playPauseBtn = document.getElementById('play-pause-btn');
 const nextBtn = document.getElementById('next-btn');
 const prevBtn = document.getElementById('prev-btn');
 const progressBar = document.getElementById('progress-bar');
+const currentTimeLabel = document.getElementById('current-time-label');
+const durationLabel = document.getElementById('duration-label');
 
 // --- Rendering ---
 function renderHome() {
@@ -247,7 +261,7 @@ function renderPlaylistDetail() {
       />
       <div class="song-meta">
         <div class="song-title">${escapeHtml(track.title)}</div>
-        <div class="song-sub">${escapeHtml(track.artist)} • ${formatDuration(track.duration)}</div>
+        <div class="song-sub">${escapeHtml(track.artist)} • ${track.duration ? formatDuration(track.duration) : '--:--'}</div>
       </div>
       ${
         isPlayingThis && !audio.paused
@@ -332,10 +346,11 @@ function attachDragReorder(handle, row, playlistId, fromIndex) {
   let isDragging = false;
 
   const onPointerDown = (e) => {
-    if (searchQuery) return; // Disable drag while filtered
+    if (searchQuery) return;
     e.preventDefault();
     isDragging = true;
     startY = e.clientY || (e.touches && e.touches[0].clientY) || 0;
+    currentY = startY;
     row.classList.add('dragging');
     document.addEventListener('pointermove', onPointerMove, { passive: false });
     document.addEventListener('pointerup', onPointerUp);
@@ -344,7 +359,7 @@ function attachDragReorder(handle, row, playlistId, fromIndex) {
   const onPointerMove = (e) => {
     if (!isDragging) return;
     e.preventDefault();
-    currentY = e.clientY || 0;
+    currentY = e.clientY || currentY;
     const deltaY = currentY - startY;
     row.style.transform = `translateY(${deltaY}px)`;
     row.style.zIndex = '50';
@@ -381,7 +396,7 @@ async function importFilesToPlaylist(files, targetPlaylistId = null) {
   );
 
   if (audioFiles.length === 0) {
-    alert('No supported audio files found in your selection.');
+    showToast('No supported audio files found.');
     return;
   }
 
@@ -395,6 +410,8 @@ async function importFilesToPlaylist(files, targetPlaylistId = null) {
     };
     playlists.push(pl);
   }
+
+  showToast(`Importing ${audioFiles.length} ${audioFiles.length === 1 ? 'song' : 'songs'}...`);
 
   for (const file of audioFiles) {
     const id = generateId();
@@ -416,6 +433,8 @@ async function importFilesToPlaylist(files, targetPlaylistId = null) {
   }
 
   savePlaylists();
+  showToast(`Added ${audioFiles.length} ${audioFiles.length === 1 ? 'song' : 'songs'} to "${pl.name}"`);
+
   if (currentPlaylistId === pl.id) {
     renderPlaylistDetail();
   } else {
@@ -431,6 +450,7 @@ function removeTrackFromPlaylist(playlistId, index) {
   savePlaylists();
   if (removed) {
     deleteTrackBlobIfUnused(removed.id);
+    showToast(`Removed "${removed.title}"`);
   }
   renderPlaylistDetail();
 }
@@ -467,7 +487,7 @@ function quickPlayAll() {
   });
 
   if (allTracks.length === 0) {
-    alert('Add some songs first using the folder icon or inside a playlist!');
+    showToast('Add some songs first using the folder icon or inside a playlist.');
     return;
   }
 
@@ -501,6 +521,9 @@ async function playTrackAtIndex(index) {
   audio.src = activeObjectUrl;
   playerTitle.textContent = track.title;
   playerArtist.textContent = track.artist;
+  if (currentTimeLabel) currentTimeLabel.textContent = '0:00';
+  if (durationLabel) durationLabel.textContent = formatDuration(track.duration);
+  progressBar.value = 0;
   miniPlayer.classList.remove('hidden');
 
   try {
@@ -636,8 +659,16 @@ document.getElementById('confirm-create-btn').addEventListener('click', () => {
   playlists.push(newPl);
   savePlaylists();
   createModal.classList.add('hidden');
+  showToast(`Created "${name}"`);
   renderHome();
   openPlaylist(newPl.id);
+});
+
+newPlaylistNameInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    document.getElementById('confirm-create-btn').click();
+  }
 });
 
 // Rename & Delete Playlist
@@ -660,7 +691,15 @@ document.getElementById('confirm-rename-btn').addEventListener('click', () => {
     pl.name = newName;
     savePlaylists();
     renameModal.classList.add('hidden');
+    showToast(`Renamed to "${newName}"`);
     renderPlaylistDetail();
+  }
+});
+
+renamePlaylistInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    document.getElementById('confirm-rename-btn').click();
   }
 });
 
@@ -672,6 +711,7 @@ document.getElementById('delete-playlist-btn').addEventListener('click', () => {
     playlists = playlists.filter((p) => p.id !== currentPlaylistId);
     savePlaylists();
     trackIds.forEach(deleteTrackBlobIfUnused);
+    showToast(`Deleted "${pl.name}"`);
     goHome();
   }
 });
@@ -699,9 +739,20 @@ nextBtn.addEventListener('click', playNext);
 prevBtn.addEventListener('click', playPrev);
 
 audio.addEventListener('ended', playNext);
+audio.addEventListener('loadedmetadata', () => {
+  if (durationLabel && audio.duration) {
+    durationLabel.textContent = formatDuration(audio.duration);
+  }
+});
 audio.addEventListener('timeupdate', () => {
   if (!audio.duration) return;
   progressBar.value = (audio.currentTime / audio.duration) * 100;
+  if (currentTimeLabel) {
+    currentTimeLabel.textContent = formatDuration(audio.currentTime);
+  }
+  if (durationLabel) {
+    durationLabel.textContent = formatDuration(audio.duration);
+  }
 });
 
 progressBar.addEventListener('input', () => {

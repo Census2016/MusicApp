@@ -5,6 +5,10 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+.hidden {
+  display: none !important;
+}
+
 :root {
   --bg-dark: #070b14;
   --bg-card: #101827;
@@ -25,7 +29,7 @@ body {
   color: var(--text-main);
   min-height: 100vh;
   overflow-x: hidden;
-  padding-bottom: 96px;
+  padding-bottom: 110px;
 }
 
 .app-container {
@@ -164,10 +168,6 @@ body {
   margin-top: 12px;
 }
 
-.search-bar-wrap.hidden {
-  display: none;
-}
-
 .search-input {
   width: 100%;
   background: rgba(15, 23, 42, 0.9);
@@ -238,6 +238,7 @@ body {
   text-overflow: ellipsis;
 }
 
+.playlist-count,
 .playlist-meta {
   font-size: 0.84rem;
   color: var(--text-muted);
@@ -269,6 +270,7 @@ body {
   user-select: none;
 }
 
+.song-row.active-song,
 .song-row.playing {
   background: var(--bg-active);
   border-color: rgba(59, 130, 246, 0.45);
@@ -322,6 +324,7 @@ body {
   background: #13203b;
 }
 
+.song-meta,
 .song-details {
   flex: 1;
   min-width: 0;
@@ -337,6 +340,7 @@ body {
   text-overflow: ellipsis;
 }
 
+.song-row.active-song .song-title,
 .song-row.playing .song-title {
   color: #93c5fd;
 }
@@ -409,7 +413,7 @@ body {
 .fab-btn {
   position: fixed;
   right: max(20px, calc(50vw - 250px));
-  bottom: 94px;
+  bottom: 106px;
   width: 56px;
   height: 56px;
   border-radius: 18px;
@@ -438,17 +442,13 @@ body {
   transform: translateX(-50%);
   width: calc(100% - 24px);
   max-width: 516px;
-  background: rgba(15, 23, 42, 0.86);
+  background: rgba(15, 23, 42, 0.88);
   backdrop-filter: blur(16px);
   border: 1px solid rgba(59, 130, 246, 0.35);
   border-radius: 18px;
-  padding: 10px 14px 8px;
+  padding: 10px 14px 9px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
   z-index: 30;
-}
-
-.mini-player.hidden {
-  display: none;
 }
 
 .mini-player-top {
@@ -517,6 +517,7 @@ body {
   color: var(--text-muted);
   min-width: 32px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .progress-bar {
@@ -548,10 +549,6 @@ body {
   justify-content: center;
   padding: 20px;
   z-index: 50;
-}
-
-.modal-overlay.hidden {
-  display: none;
 }
 
 .modal-card {
@@ -631,4 +628,25 @@ body {
   border-radius: 11px;
   font-weight: 600;
   cursor: pointer;
+}
+
+/* Toast Notification */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 102px;
+  transform: translateX(-50%);
+  background: rgba(15, 23, 42, 0.95);
+  color: var(--text-main);
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  padding: 10px 18px;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  z-index: 60;
+  white-space: nowrap;
+  max-width: calc(100% - 32px);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
