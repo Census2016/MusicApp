@@ -1,109 +1,109 @@
-const DB_NAME = "BlueWaveMusicDB";
+const DB_NAME = 'BlueWaveMusicDB';
 const DB_VERSION = 1;
-const STORE_SONGS = "songs";
-const STORAGE_KEY = "bluewave_playlists_v2";
+const STORE_TRACKS = 'tracks';
+const STORAGE_KEY = 'bluewave_playlists_v2';
 
 let db = null;
 let playlists = [];
-let activePlaylistId = null;
-let queue = [];
-let queueIndex = -1;
-let currentBlobUrl = null;
-let modalMode = "create";
-let selectedIcon = "🎵";
+let currentPlaylistId = null;
+let playbackQueue = [];
+let currentTrackIndex = -1;
+let isShuffled = false;
+let searchQuery = '';
+let selectedIcon = '🎵';
+let activeObjectUrl = null;
 
-const audio = document.getElementById("audio-player");
+const audio = new Audio();
+audio.preload = 'metadata';
 
-// --- INDEXEDDB SETUP FOR LOCAL ANDROID AUDIO FILES ---
-function openDB() {
+// --- IndexedDB Setup ---
+function initDB() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = (e) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = (e) => {
       const database = e.target.result;
-      if (!database.objectStoreNames.contains(STORE_SONGS)) {
-        database.createObjectStore(STORE_SONGS, { keyPath: "id" });
+      if (!database.objectStoreNames.contains(STORE_TRACKS)) {
+        database.createObjectStore(STORE_TRACKS, { keyPath: 'id' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    request.onsuccess = (e) => {
+      db = e.target.result;
+      resolve(db);
+    };
+    request.onerror = (e) => reject(e.target.error);
   });
 }
 
-function saveSongBlob(songRecord) {
+function saveTrackBlob(trackRecord) {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_SONGS, "readwrite");
-    tx.objectStore(STORE_SONGS).put(songRecord);
+    const tx = db.transaction(STORE_TRACKS, 'readwrite');
+    tx.objectStore(STORE_TRACKS).put(trackRecord);
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = (e) => reject(e.target.error);
   });
 }
 
-function getSongBlob(songId) {
+function getTrackBlob(trackId) {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_SONGS, "readonly");
-    const req = tx.objectStore(STORE_SONGS).get(songId);
+    const tx = db.transaction(STORE_TRACKS, 'readonly');
+    const req = tx.objectStore(STORE_TRACKS).get(trackId);
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onerror = (e) => reject(e.target.error);
   });
 }
 
-function getAllSongsMeta() {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_SONGS, "readonly");
-    const req = tx.objectStore(STORE_SONGS).getAll();
-    req.onsuccess = () => resolve(req.result || []);
-    req.onerror = () => reject(req.error);
-  });
+function deleteTrackBlobIfUnused(trackId) {
+  const isUsed = playlists.some((pl) => pl.tracks.some((t) => t.id === trackId));
+  if (isUsed || !db) return;
+  const tx = db.transaction(STORE_TRACKS, 'readwrite');
+  tx.objectStore(STORE_TRACKS).delete(trackId);
 }
 
-// --- PLAYLIST STATE ---
+// --- Playlist Persistence ---
 function loadPlaylists() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (Array.isArray(saved) && saved.length > 0) {
-      playlists = saved;
-      return;
-    }
-  } catch (_) {}
-  playlists = [
-    { id: "pl-default-1", name: "Favorites", icon: "🎵", songs: [] }
-  ];
-  savePlaylists();
+    const raw = localStorage.getItem(STORAGE_KEY);
+    playlists = raw ? JSON.parse(raw) : [];
+  } catch {
+    playlists = [];
+  }
 }
 
 function savePlaylists() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(playlists));
 }
 
-function getActivePlaylist() {
-  return playlists.find((p) => p.id === activePlaylistId);
-}
-
-// --- HELPERS ---
-function showToast(msg) {
-  const toast = document.getElementById("toast");
-  toast.textContent = msg;
-  toast.classList.remove("hidden");
-  clearTimeout(toast._timer);
-  toast._timer = setTimeout(() => toast.classList.add("hidden"), 2600);
+function generateId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 
 function formatDuration(sec) {
-  if (!sec || !isFinite(sec)) return "";
+  if (!sec || isNaN(sec) || !isFinite(sec)) return '--:--';
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
-  return `${m}:${s < 10 ? "0" : ""}${s}`;
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
-function cleanFileName(filename) {
-  return filename.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim();
+function parseFileMetadata(fileName) {
+  const base = fileName.replace(/\.[^/.]+$/, '');
+  const parts = base.split(' - ');
+  if (parts.length >= 2) {
+    return {
+      artist: parts[0].trim(),
+      title: parts.slice(1).join(' - ').trim()
+    };
+  }
+  return {
+    title: base.trim(),
+    artist: 'Local Audio'
+  };
 }
 
-function readAudioDuration(file) {
+function getAudioDuration(file) {
   return new Promise((resolve) => {
-    const tempAudio = document.createElement("audio");
+    const tempAudio = document.createElement('audio');
     const url = URL.createObjectURL(file);
-    tempAudio.preload = "metadata";
+    tempAudio.preload = 'metadata';
     tempAudio.src = url;
     tempAudio.onloadedmetadata = () => {
       const dur = tempAudio.duration;
@@ -117,474 +117,607 @@ function readAudioDuration(file) {
   });
 }
 
-// --- RENDER HOME VIEW ---
+// --- DOM Elements ---
+const homeView = document.getElementById('home-view');
+const playlistView = document.getElementById('playlist-view');
+const playlistsContainer = document.getElementById('playlists-container');
+const emptyHome = document.getElementById('empty-home');
+const songsContainer = document.getElementById('songs-container');
+const emptyPlaylist = document.getElementById('empty-playlist');
+const currentPlaylistTitle = document.getElementById('current-playlist-title');
+const searchBar = document.getElementById('search-bar');
+const songSearchInput = document.getElementById('song-search-input');
+
+// Inputs
+const fileInputMulti = document.getElementById('file-input-multi');
+const folderInput = document.getElementById('folder-input');
+
+// Modals
+const createModal = document.getElementById('create-modal');
+const newPlaylistNameInput = document.getElementById('new-playlist-name');
+const iconPicker = document.getElementById('icon-picker');
+
+const renameModal = document.getElementById('rename-modal');
+const renamePlaylistInput = document.getElementById('rename-playlist-input');
+
+// Mini Player
+const miniPlayer = document.getElementById('mini-player');
+const playerTitle = document.getElementById('player-title');
+const playerArtist = document.getElementById('player-artist');
+const playPauseBtn = document.getElementById('play-pause-btn');
+const nextBtn = document.getElementById('next-btn');
+const prevBtn = document.getElementById('prev-btn');
+const progressBar = document.getElementById('progress-bar');
+
+// --- Rendering ---
 function renderHome() {
-  const container = document.getElementById("playlist-list");
-  container.innerHTML = "";
+  playlistsContainer.innerHTML = '';
+  if (playlists.length === 0) {
+    emptyHome.classList.remove('hidden');
+    return;
+  }
+  emptyHome.classList.add('hidden');
 
   playlists.forEach((pl) => {
-    const card = document.createElement("div");
-    card.className = "playlist-card";
+    const card = document.createElement('div');
+    card.className = 'playlist-card';
+    const count = pl.tracks.length;
     card.innerHTML = `
-      <div class="playlist-badge">${pl.icon || "🎵"}</div>
+      <div class="playlist-icon-box">${pl.icon || '🎵'}</div>
       <div class="playlist-info">
         <div class="playlist-name">${escapeHtml(pl.name)}</div>
-        <div class="playlist-count">${pl.songs.length} ${pl.songs.length === 1 ? "song" : "songs"}</div>
+        <div class="playlist-count">${count} ${count === 1 ? 'song' : 'songs'}</div>
       </div>
-      <div class="chevron">›</div>
+      <div class="playlist-chevron">›</div>
     `;
-    card.addEventListener("click", () => openPlaylist(pl.id));
-    container.appendChild(card);
+    card.addEventListener('click', () => openPlaylist(pl.id));
+    playlistsContainer.appendChild(card);
   });
 }
 
-// --- RENDER PLAYLIST DETAIL VIEW ---
 function openPlaylist(id) {
-  activePlaylistId = id;
-  document.getElementById("home-view").classList.remove("active");
-  document.getElementById("playlist-view").classList.add("active");
+  currentPlaylistId = id;
+  searchQuery = '';
+  if (songSearchInput) songSearchInput.value = '';
+  if (searchBar) searchBar.classList.add('hidden');
+
+  homeView.classList.remove('active');
+  homeView.classList.add('hidden');
+  playlistView.classList.remove('hidden');
+  playlistView.classList.add('active');
+
   renderPlaylistDetail();
+}
+
+function goHome() {
+  currentPlaylistId = null;
+  playlistView.classList.remove('active');
+  playlistView.classList.add('hidden');
+  homeView.classList.remove('hidden');
+  homeView.classList.add('active');
+  renderHome();
 }
 
 function renderPlaylistDetail() {
-  const pl = getActivePlaylist();
+  const pl = playlists.find((p) => p.id === currentPlaylistId);
+  if (!pl) return goHome();
+
+  currentPlaylistTitle.textContent = pl.name;
+  songsContainer.innerHTML = '';
+
+  const filteredTracks = pl.tracks
+    .map((track, idx) => ({ track, originalIndex: idx }))
+    .filter(({ track }) => {
+      if (!searchQuery) return true;
+      const q = searchQuery.toLowerCase();
+      return (
+        track.title.toLowerCase().includes(q) ||
+        track.artist.toLowerCase().includes(q)
+      );
+    });
+
+  if (pl.tracks.length === 0) {
+    emptyPlaylist.classList.remove('hidden');
+    return;
+  }
+  emptyPlaylist.classList.add('hidden');
+
+  const activeTrack = playbackQueue[currentTrackIndex];
+
+  filteredTracks.forEach(({ track, originalIndex }) => {
+    const isPlayingThis =
+      activeTrack &&
+      activeTrack.id === track.id &&
+      activeTrack.playlistId === pl.id;
+
+    const row = document.createElement('div');
+    row.className = `song-row${isPlayingThis ? ' active-song' : ''}`;
+    row.dataset.index = originalIndex;
+
+    row.innerHTML = `
+      <div class="drag-handle" title="Drag to reorder" aria-label="Drag to reorder">⋮⋮</div>
+      <input
+        type="number"
+        inputmode="numeric"
+        min="1"
+        max="${pl.tracks.length}"
+        value="${originalIndex + 1}"
+        class="pos-input"
+        aria-label="Song position"
+      />
+      <div class="song-meta">
+        <div class="song-title">${escapeHtml(track.title)}</div>
+        <div class="song-sub">${escapeHtml(track.artist)} • ${formatDuration(track.duration)}</div>
+      </div>
+      ${
+        isPlayingThis && !audio.paused
+          ? `<div class="eq-bars" aria-hidden="true"><span></span><span></span><span></span></div>`
+          : ''
+      }
+      <button class="delete-song-btn" title="Remove song" aria-label="Remove song">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+        </svg>
+      </button>
+    `;
+
+    // Play on tapping song metadata
+    row.querySelector('.song-meta').addEventListener('click', () => {
+      startPlaylistPlayback(pl.id, originalIndex);
+    });
+
+    // Numbered position input handler
+    const posInput = row.querySelector('.pos-input');
+    posInput.addEventListener('click', (e) => {
+      e.stopPropagation();
+      posInput.select();
+    });
+    posInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        posInput.blur();
+      }
+    });
+    posInput.addEventListener('change', () => {
+      const targetPos = parseInt(posInput.value, 10);
+      if (!isNaN(targetPos)) {
+        moveTrackToPosition(pl.id, originalIndex, targetPos - 1);
+      } else {
+        posInput.value = originalIndex + 1;
+      }
+    });
+
+    // Remove song
+    row.querySelector('.delete-song-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeTrackFromPlaylist(pl.id, originalIndex);
+    });
+
+    // Touch & pointer drag reordering via handle
+    const handle = row.querySelector('.drag-handle');
+    attachDragReorder(handle, row, pl.id, originalIndex);
+
+    songsContainer.appendChild(row);
+  });
+}
+
+// --- Reordering Logic ---
+function moveTrackToPosition(playlistId, fromIndex, toIndex) {
+  const pl = playlists.find((p) => p.id === playlistId);
   if (!pl) return;
 
-  document.getElementById("playlist-title").textContent = pl.name;
-  const list = document.getElementById("song-list");
-  list.innerHTML = "";
-
-  if (pl.songs.length === 0) {
-    list.innerHTML = `
-      <div class="empty-state">
-        No songs in this playlist yet.<br/>
-        Tap <strong>+ Add Songs</strong> (long-press in your Moto E Music folder to pick multiple tracks) or tap <strong>+ Folder</strong> to import everything at once.
-      </div>
-    `;
+  const clampedTo = Math.max(0, Math.min(pl.tracks.length - 1, toIndex));
+  if (fromIndex === clampedTo) {
+    renderPlaylistDetail();
     return;
   }
 
-  const currentSong = queue[queueIndex];
-
-  pl.songs.forEach((song, idx) => {
-    const isPlayingThis = currentSong && currentSong.id === song.id;
-    const row = document.createElement("div");
-    row.className = `song-row${isPlayingThis ? " playing" : ""}`;
-    row.draggable = true;
-    row.dataset.index = idx;
-
-    const eqMarkup = isPlayingThis
-      ? `<div class="eq-bars${audio.paused ? " paused" : ""}"><span></span><span></span><span></span></div>`
-      : "";
-
-    row.innerHTML = `
-      <div class="drag-handle" title="Drag to reorder">⋮⋮</div>
-      <div class="song-main">
-        <div class="song-title">${escapeHtml(song.title)}</div>
-        <div class="song-meta">Local Audio${song.duration ? " • " + formatDuration(song.duration) : ""}</div>
-      </div>
-      ${eqMarkup}
-      <div class="song-actions">
-        <button class="row-btn up-btn" title="Move Up" aria-label="Move Up">↑</button>
-        <button class="row-btn down-btn" title="Move Down" aria-label="Move Down">↓</button>
-        <button class="row-btn delete del-btn" title="Remove Song" aria-label="Remove">🗑</button>
-      </div>
-    `;
-
-    row.querySelector(".song-main").addEventListener("click", () => {
-      playFromPlaylist(pl, idx);
-    });
-
-    row.querySelector(".up-btn").addEventListener("click", (e) => {
-      e.stopPropagation();
-      moveSong(idx, idx - 1);
-    });
-
-    row.querySelector(".down-btn").addEventListener("click", (e) => {
-      e.stopPropagation();
-      moveSong(idx, idx + 1);
-    });
-
-    row.querySelector(".del-btn").addEventListener("click", (e) => {
-      e.stopPropagation();
-      pl.songs.splice(idx, 1);
-      savePlaylists();
-      renderPlaylistDetail();
-      renderHome();
-      showToast("Song removed");
-    });
-
-    setupRowDragAndTouch(row, idx);
-    list.appendChild(row);
-  });
-}
-
-function moveSong(fromIdx, toIdx) {
-  const pl = getActivePlaylist();
-  if (!pl || toIdx < 0 || toIdx >= pl.songs.length || fromIdx === toIdx) return;
-  const [item] = pl.songs.splice(fromIdx, 1);
-  pl.songs.splice(toIdx, 0, item);
+  const [moved] = pl.tracks.splice(fromIndex, 1);
+  pl.tracks.splice(clampedTo, 0, moved);
   savePlaylists();
+
+  // Keep playback queue synced if playing from this playlist
+  const activeTrack = playbackQueue[currentTrackIndex];
+  if (activeTrack && activeTrack.playlistId === playlistId && !isShuffled) {
+    playbackQueue = pl.tracks.map((t) => ({ ...t, playlistId: pl.id }));
+    currentTrackIndex = playbackQueue.findIndex((t) => t.id === activeTrack.id);
+  }
+
   renderPlaylistDetail();
 }
 
-// --- DRAG & TOUCH REORDERING ---
-let dragStartIndex = null;
+function attachDragReorder(handle, row, playlistId, fromIndex) {
+  let startY = 0;
+  let currentY = 0;
+  let isDragging = false;
 
-function setupRowDragAndTouch(row, idx) {
-  row.addEventListener("dragstart", () => {
-    dragStartIndex = idx;
-    row.classList.add("dragging");
-  });
-
-  row.addEventListener("dragend", () => {
-    row.classList.remove("dragging");
-    dragStartIndex = null;
-  });
-
-  row.addEventListener("dragover", (e) => e.preventDefault());
-
-  row.addEventListener("drop", (e) => {
+  const onPointerDown = (e) => {
+    if (searchQuery) return; // Disable drag while filtered
     e.preventDefault();
-    if (dragStartIndex !== null && dragStartIndex !== idx) {
-      moveSong(dragStartIndex, idx);
+    isDragging = true;
+    startY = e.clientY || (e.touches && e.touches[0].clientY) || 0;
+    row.classList.add('dragging');
+    document.addEventListener('pointermove', onPointerMove, { passive: false });
+    document.addEventListener('pointerup', onPointerUp);
+  };
+
+  const onPointerMove = (e) => {
+    if (!isDragging) return;
+    e.preventDefault();
+    currentY = e.clientY || 0;
+    const deltaY = currentY - startY;
+    row.style.transform = `translateY(${deltaY}px)`;
+    row.style.zIndex = '50';
+  };
+
+  const onPointerUp = () => {
+    if (!isDragging) return;
+    isDragging = false;
+    document.removeEventListener('pointermove', onPointerMove);
+    document.removeEventListener('pointerup', onPointerUp);
+
+    const rowHeight = row.offsetHeight || 64;
+    const deltaY = currentY - startY;
+    const offsetSlots = Math.round(deltaY / rowHeight);
+
+    row.classList.remove('dragging');
+    row.style.transform = '';
+    row.style.zIndex = '';
+
+    if (offsetSlots !== 0) {
+      moveTrackToPosition(playlistId, fromIndex, fromIndex + offsetSlots);
     }
-  });
+  };
 
-  const handle = row.querySelector(".drag-handle");
-  handle.addEventListener("touchstart", () => {
-    dragStartIndex = idx;
-    row.classList.add("dragging");
-  }, { passive: true });
-
-  handle.addEventListener("touchmove", (e) => {
-    if (dragStartIndex === null) return;
-    const touch = e.touches[0];
-    const target = document.elementFromPoint(touch.clientX, touch.clientY)?.closest(".song-row");
-    if (target && target.dataset.index !== undefined) {
-      const targetIdx = Number(target.dataset.index);
-      if (targetIdx !== dragStartIndex) {
-        moveSong(dragStartIndex, targetIdx);
-        dragStartIndex = targetIdx;
-      }
-    }
-  }, { passive: true });
-
-  handle.addEventListener("touchend", () => {
-    row.classList.remove("dragging");
-    dragStartIndex = null;
-  });
+  handle.addEventListener('pointerdown', onPointerDown);
 }
 
-// --- MULTI-SONG & FOLDER IMPORT ---
-async function importFilesIntoPlaylist(fileList, targetPlaylist) {
-  const audioFiles = Array.from(fileList).filter((f) =>
-    f.type.startsWith("audio/") || /\.(mp3|m4a|wav|ogg|flac|aac)$/i.test(f.name)
+// --- Importing Audio Files ---
+async function importFilesToPlaylist(files, targetPlaylistId = null) {
+  const audioFiles = Array.from(files).filter(
+    (f) =>
+      f.type.startsWith('audio/') ||
+      /\.(mp3|wav|ogg|m4a|flac|aac|opus)$/i.test(f.name)
   );
 
   if (audioFiles.length === 0) {
-    showToast("No audio files found in selection");
+    alert('No supported audio files found in your selection.');
     return;
   }
 
-  showToast(`Importing ${audioFiles.length} ${audioFiles.length === 1 ? "song" : "songs"}...`);
+  let pl = playlists.find((p) => p.id === targetPlaylistId);
+  if (!pl) {
+    pl = {
+      id: generateId(),
+      name: 'Moto E Music',
+      icon: '🎵',
+      tracks: []
+    };
+    playlists.push(pl);
+  }
 
   for (const file of audioFiles) {
-    const id = "song-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
-    const title = cleanFileName(file.name);
-    const duration = await readAudioDuration(file);
+    const id = generateId();
+    const meta = parseFileMetadata(file.name);
+    const duration = await getAudioDuration(file);
 
-    await saveSongBlob({
+    await saveTrackBlob({
       id,
-      title,
-      duration,
-      blob: file
+      blob: file,
+      name: file.name
     });
 
-    targetPlaylist.songs.push({ id, title, duration });
+    pl.tracks.push({
+      id,
+      title: meta.title,
+      artist: meta.artist,
+      duration
+    });
   }
 
   savePlaylists();
-  renderHome();
-  if (activePlaylistId === targetPlaylist.id) {
+  if (currentPlaylistId === pl.id) {
     renderPlaylistDetail();
-  }
-  showToast(`Added ${audioFiles.length} ${audioFiles.length === 1 ? "song" : "songs"}!`);
-}
-
-// --- AUDIO PLAYBACK ENGINE ---
-async function playFromPlaylist(pl, index) {
-  queue = [...pl.songs];
-  await playQueueIndex(index, pl.name);
-}
-
-async function playQueueIndex(index, sourceLabel = "Playing") {
-  if (index < 0 || index >= queue.length) return;
-  queueIndex = index;
-  const track = queue[queueIndex];
-
-  const record = await getSongBlob(track.id);
-  if (!record || !record.blob) {
-    showToast("Audio file missing from browser storage");
-    return;
-  }
-
-  if (currentBlobUrl) {
-    URL.revokeObjectURL(currentBlobUrl);
-  }
-  currentBlobUrl = URL.createObjectURL(record.blob);
-  audio.src = currentBlobUrl;
-
-  document.getElementById("mini-player").classList.remove("hidden");
-  document.getElementById("mini-title").textContent = track.title;
-  document.getElementById("mini-subtitle").textContent = sourceLabel;
-
-  try {
-    await audio.play();
-    updatePlayPauseUI();
-    renderPlaylistDetail();
-    updateMediaSession(track.title, sourceLabel);
-  } catch (err) {
-    showToast("Tap Play to start audio");
-  }
-}
-
-function updatePlayPauseUI() {
-  const playIcon = document.getElementById("play-icon");
-  const pauseIcon = document.getElementById("pause-icon");
-  if (audio.paused) {
-    playIcon.classList.remove("hidden");
-    pauseIcon.classList.add("hidden");
   } else {
-    playIcon.classList.add("hidden");
-    pauseIcon.classList.remove("hidden");
+    renderHome();
+  }
+}
+
+function removeTrackFromPlaylist(playlistId, index) {
+  const pl = playlists.find((p) => p.id === playlistId);
+  if (!pl) return;
+
+  const [removed] = pl.tracks.splice(index, 1);
+  savePlaylists();
+  if (removed) {
+    deleteTrackBlobIfUnused(removed.id);
   }
   renderPlaylistDetail();
 }
 
-function updateMediaSession(title, album) {
-  if ("mediaSession" in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title,
-      artist: "Local Music",
-      album
+// --- Playback & Media Session ---
+function startPlaylistPlayback(playlistId, startIndex = 0, shuffle = false) {
+  const pl = playlists.find((p) => p.id === playlistId);
+  if (!pl || pl.tracks.length === 0) return;
+
+  isShuffled = shuffle;
+  let items = pl.tracks.map((t) => ({ ...t, playlistId: pl.id }));
+
+  if (shuffle) {
+    for (let i = items.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [items[i], items[j]] = [items[j], items[i]];
+    }
+    playbackQueue = items;
+    currentTrackIndex = 0;
+  } else {
+    playbackQueue = items;
+    currentTrackIndex = startIndex;
+  }
+
+  playTrackAtIndex(currentTrackIndex);
+}
+
+function quickPlayAll() {
+  const allTracks = [];
+  playlists.forEach((pl) => {
+    pl.tracks.forEach((t) => {
+      allTracks.push({ ...t, playlistId: pl.id });
     });
-    navigator.mediaSession.setActionHandler("play", () => audio.play());
-    navigator.mediaSession.setActionHandler("pause", () => audio.pause());
-    navigator.mediaSession.setActionHandler("previoustrack", () => playPrev());
-    navigator.mediaSession.setActionHandler("nexttrack", () => playNext());
+  });
+
+  if (allTracks.length === 0) {
+    alert('Add some songs first using the folder icon or inside a playlist!');
+    return;
+  }
+
+  isShuffled = true;
+  for (let i = allTracks.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [allTracks[i], allTracks[j]] = [allTracks[j], allTracks[i]];
+  }
+
+  playbackQueue = allTracks;
+  currentTrackIndex = 0;
+  playTrackAtIndex(0);
+}
+
+async function playTrackAtIndex(index) {
+  if (index < 0 || index >= playbackQueue.length) return;
+  currentTrackIndex = index;
+  const track = playbackQueue[currentTrackIndex];
+
+  const record = await getTrackBlob(track.id);
+  if (!record || !record.blob) {
+    playNext();
+    return;
+  }
+
+  if (activeObjectUrl) {
+    URL.revokeObjectURL(activeObjectUrl);
+  }
+  activeObjectUrl = URL.createObjectURL(record.blob);
+
+  audio.src = activeObjectUrl;
+  playerTitle.textContent = track.title;
+  playerArtist.textContent = track.artist;
+  miniPlayer.classList.remove('hidden');
+
+  try {
+    await audio.play();
+    updatePlayPauseIcon(true);
+    updateMediaSession(track);
+  } catch (err) {
+    console.error('Playback error:', err);
+    updatePlayPauseIcon(false);
+  }
+
+  if (currentPlaylistId) {
+    renderPlaylistDetail();
   }
 }
 
+function togglePlayPause() {
+  if (!audio.src) return;
+  if (audio.paused) {
+    audio.play();
+    updatePlayPauseIcon(true);
+  } else {
+    audio.pause();
+    updatePlayPauseIcon(false);
+  }
+  if (currentPlaylistId) renderPlaylistDetail();
+}
+
 function playNext() {
-  if (queue.length === 0) return;
-  const nextIdx = (queueIndex + 1) % queue.length;
-  playQueueIndex(nextIdx, document.getElementById("mini-subtitle").textContent);
+  if (playbackQueue.length === 0) return;
+  const nextIdx = (currentTrackIndex + 1) % playbackQueue.length;
+  playTrackAtIndex(nextIdx);
 }
 
 function playPrev() {
-  if (queue.length === 0) return;
+  if (playbackQueue.length === 0) return;
   if (audio.currentTime > 3) {
     audio.currentTime = 0;
     return;
   }
-  const prevIdx = (queueIndex - 1 + queue.length) % queue.length;
-  playQueueIndex(prevIdx, document.getElementById("mini-subtitle").textContent);
+  const prevIdx =
+    (currentTrackIndex - 1 + playbackQueue.length) % playbackQueue.length;
+  playTrackAtIndex(prevIdx);
 }
 
-// --- MODAL FOR CREATE / RENAME PLAYLIST ---
-function openModal(mode) {
-  modalMode = mode;
-  const backdrop = document.getElementById("modal-backdrop");
-  const heading = document.getElementById("modal-heading");
-  const input = document.getElementById("playlist-name-input");
+function updatePlayPauseIcon(isPlaying) {
+  playPauseBtn.innerHTML = isPlaying
+    ? '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>'
+    : '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+}
 
-  if (mode === "rename") {
-    const pl = getActivePlaylist();
-    heading.textContent = "Rename Playlist";
-    input.value = pl ? pl.name : "";
-    selectedIcon = pl ? pl.icon : "🎵";
-  } else {
-    heading.textContent = "New Playlist";
-    input.value = "";
-    selectedIcon = "🎵";
+function updateMediaSession(track) {
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.title,
+      artist: track.artist,
+      album: 'BlueWave Player'
+    });
+    navigator.mediaSession.setActionHandler('play', togglePlayPause);
+    navigator.mediaSession.setActionHandler('pause', togglePlayPause);
+    navigator.mediaSession.setActionHandler('previoustrack', playPrev);
+    navigator.mediaSession.setActionHandler('nexttrack', playNext);
   }
-
-  document.querySelectorAll(".icon-choice").forEach((btn) => {
-    btn.classList.toggle("selected", btn.dataset.icon === selectedIcon);
-  });
-
-  backdrop.classList.remove("hidden");
-  setTimeout(() => input.focus(), 50);
-}
-
-function closeModal() {
-  document.getElementById("modal-backdrop").classList.add("hidden");
-}
-
-function saveModal() {
-  const name = document.getElementById("playlist-name-input").value.trim();
-  if (!name) return;
-
-  if (modalMode === "rename") {
-    const pl = getActivePlaylist();
-    if (pl) {
-      pl.name = name;
-      pl.icon = selectedIcon;
-      savePlaylists();
-      renderPlaylistDetail();
-      renderHome();
-    }
-  } else {
-    const newPl = {
-      id: "pl-" + Date.now(),
-      name,
-      icon: selectedIcon,
-      songs: []
-    };
-    playlists.push(newPl);
-    savePlaylists();
-    renderHome();
-    openPlaylist(newPl.id);
-  }
-  closeModal();
 }
 
 function escapeHtml(str) {
-  return str.replace(/[&<>"']/g, (m) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  }[m]));
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
 }
 
-// --- EVENT WIRING ---
-window.addEventListener("DOMContentLoaded", async () => {
-  db = await openDB();
+// --- Event Listeners ---
+document.getElementById('back-btn').addEventListener('click', goHome);
+document.getElementById('quick-play-btn').addEventListener('click', quickPlayAll);
+
+// Add songs (multi-select) inside playlist
+document.getElementById('add-songs-btn').addEventListener('click', () => {
+  fileInputMulti.value = '';
+  fileInputMulti.click();
+});
+
+fileInputMulti.addEventListener('change', (e) => {
+  if (e.target.files && e.target.files.length > 0) {
+    importFilesToPlaylist(e.target.files, currentPlaylistId);
+  }
+});
+
+// Add entire folder inside playlist or from home header
+document.getElementById('add-folder-btn').addEventListener('click', () => {
+  folderInput.value = '';
+  folderInput.click();
+});
+
+document.getElementById('import-folder-home-btn').addEventListener('click', () => {
+  folderInput.value = '';
+  folderInput.click();
+});
+
+folderInput.addEventListener('change', (e) => {
+  if (e.target.files && e.target.files.length > 0) {
+    importFilesToPlaylist(e.target.files, currentPlaylistId);
+  }
+});
+
+// Create Playlist Modal
+document.getElementById('new-playlist-fab').addEventListener('click', () => {
+  newPlaylistNameInput.value = '';
+  createModal.classList.remove('hidden');
+  newPlaylistNameInput.focus();
+});
+
+document.getElementById('cancel-create-btn').addEventListener('click', () => {
+  createModal.classList.add('hidden');
+});
+
+iconPicker.addEventListener('click', (e) => {
+  const btn = e.target.closest('.icon-opt');
+  if (!btn) return;
+  iconPicker.querySelectorAll('.icon-opt').forEach((b) => b.classList.remove('selected'));
+  btn.classList.add('selected');
+  selectedIcon = btn.dataset.icon;
+});
+
+document.getElementById('confirm-create-btn').addEventListener('click', () => {
+  const name = newPlaylistNameInput.value.trim();
+  if (!name) return;
+  const newPl = {
+    id: generateId(),
+    name,
+    icon: selectedIcon,
+    tracks: []
+  };
+  playlists.push(newPl);
+  savePlaylists();
+  createModal.classList.add('hidden');
+  renderHome();
+  openPlaylist(newPl.id);
+});
+
+// Rename & Delete Playlist
+document.getElementById('rename-playlist-btn').addEventListener('click', () => {
+  const pl = playlists.find((p) => p.id === currentPlaylistId);
+  if (!pl) return;
+  renamePlaylistInput.value = pl.name;
+  renameModal.classList.remove('hidden');
+  renamePlaylistInput.focus();
+});
+
+document.getElementById('cancel-rename-btn').addEventListener('click', () => {
+  renameModal.classList.add('hidden');
+});
+
+document.getElementById('confirm-rename-btn').addEventListener('click', () => {
+  const pl = playlists.find((p) => p.id === currentPlaylistId);
+  const newName = renamePlaylistInput.value.trim();
+  if (pl && newName) {
+    pl.name = newName;
+    savePlaylists();
+    renameModal.classList.add('hidden');
+    renderPlaylistDetail();
+  }
+});
+
+document.getElementById('delete-playlist-btn').addEventListener('click', () => {
+  const pl = playlists.find((p) => p.id === currentPlaylistId);
+  if (!pl) return;
+  if (confirm(`Delete playlist "${pl.name}"?`)) {
+    const trackIds = pl.tracks.map((t) => t.id);
+    playlists = playlists.filter((p) => p.id !== currentPlaylistId);
+    savePlaylists();
+    trackIds.forEach(deleteTrackBlobIfUnused);
+    goHome();
+  }
+});
+
+// Search Toggle
+document.getElementById('toggle-search-btn').addEventListener('click', () => {
+  searchBar.classList.toggle('hidden');
+  if (!searchBar.classList.contains('hidden')) {
+    songSearchInput.focus();
+  } else {
+    searchQuery = '';
+    songSearchInput.value = '';
+    renderPlaylistDetail();
+  }
+});
+
+songSearchInput.addEventListener('input', (e) => {
+  searchQuery = e.target.value;
+  renderPlaylistDetail();
+});
+
+// Audio & Player Controls
+playPauseBtn.addEventListener('click', togglePlayPause);
+nextBtn.addEventListener('click', playNext);
+prevBtn.addEventListener('click', playPrev);
+
+audio.addEventListener('ended', playNext);
+audio.addEventListener('timeupdate', () => {
+  if (!audio.duration) return;
+  progressBar.value = (audio.currentTime / audio.duration) * 100;
+});
+
+progressBar.addEventListener('input', () => {
+  if (!audio.duration) return;
+  audio.currentTime = (progressBar.value / 100) * audio.duration;
+});
+
+// Service Worker Registration
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
+// Boot
+initDB().then(() => {
   loadPlaylists();
   renderHome();
-
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
-  }
-
-  const multiInput = document.getElementById("multi-file-input");
-  const folderInput = document.getElementById("folder-file-input");
-
-  document.getElementById("add-songs-btn").addEventListener("click", () => {
-    multiInput.value = "";
-    multiInput.click();
-  });
-
-  document.getElementById("add-folder-btn").addEventListener("click", () => {
-    folderInput.value = "";
-    folderInput.click();
-  });
-
-  // Home header folder import creates a playlist from the folder
-  document.getElementById("import-folder-btn").addEventListener("click", () => {
-    activePlaylistId = null;
-    folderInput.value = "";
-    folderInput.click();
-  });
-
-  multiInput.addEventListener("change", async (e) => {
-    const target = getActivePlaylist() || playlists[0];
-    await importFilesIntoPlaylist(e.target.files, target);
-  });
-
-  folderInput.addEventListener("change", async (e) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-
-    let target = getActivePlaylist();
-    if (!target) {
-      const folderName = files[0].webkitRelativePath?.split("/")[0] || "Moto E Music";
-      target = { id: "pl-" + Date.now(), name: folderName, icon: "📁", songs: [] };
-      playlists.push(target);
-      savePlaylists();
-      openPlaylist(target.id);
-    }
-    await importFilesIntoPlaylist(files, target);
-  });
-
-  document.getElementById("shuffle-all-btn").addEventListener("click", () => {
-    const allTracks = playlists.flatMap((p) => p.songs);
-    if (allTracks.length === 0) {
-      showToast("Add some songs first!");
-      return;
-    }
-    for (let i = allTracks.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [allTracks[i], allTracks[j]] = [allTracks[j], allTracks[i]];
-    }
-    queue = allTracks;
-    playQueueIndex(0, "Shuffle All");
-  });
-
-  document.getElementById("back-btn").addEventListener("click", () => {
-    activePlaylistId = null;
-    document.getElementById("playlist-view").classList.remove("active");
-    document.getElementById("home-view").classList.add("active");
-    renderHome();
-  });
-
-  document.getElementById("new-playlist-fab").addEventListener("click", () => openModal("create"));
-  document.getElementById("rename-playlist-btn").addEventListener("click", () => openModal("rename"));
-
-  document.getElementById("delete-playlist-btn").addEventListener("click", () => {
-    const pl = getActivePlaylist();
-    if (!pl) return;
-    playlists = playlists.filter((p) => p.id !== pl.id);
-    savePlaylists();
-    document.getElementById("back-btn").click();
-    showToast("Playlist deleted");
-  });
-
-  document.getElementById("sort-songs-btn").addEventListener("click", () => {
-    const pl = getActivePlaylist();
-    if (!pl || pl.songs.length < 2) return;
-    pl.songs.sort((a, b) => a.title.localeCompare(b.title));
-    savePlaylists();
-    renderPlaylistDetail();
-    showToast("Sorted A–Z");
-  });
-
-  document.querySelectorAll(".icon-choice").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      selectedIcon = btn.dataset.icon;
-      document.querySelectorAll(".icon-choice").forEach((b) => b.classList.remove("selected"));
-      btn.classList.add("selected");
-    });
-  });
-
-  document.getElementById("modal-cancel-btn").addEventListener("click", closeModal);
-  document.getElementById("modal-save-btn").addEventListener("click", saveModal);
-
-  document.getElementById("play-pause-btn").addEventListener("click", () => {
-    if (audio.paused) audio.play();
-    else audio.pause();
-  });
-
-  document.getElementById("next-btn").addEventListener("click", playNext);
-  document.getElementById("prev-btn").addEventListener("click", playPrev);
-
-  audio.addEventListener("play", updatePlayPauseUI);
-  audio.addEventListener("pause", updatePlayPauseUI);
-  audio.addEventListener("ended", playNext);
-
-  audio.addEventListener("timeupdate", () => {
-    if (!audio.duration) return;
-    const pct = (audio.currentTime / audio.duration) * 100;
-    document.getElementById("progress-fill").style.width = `${pct}%`;
-  });
-
-  document.getElementById("progress-track").addEventListener("click", (e) => {
-    if (!audio.duration) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = (e.clientX - rect.left) / rect.width;
-    audio.currentTime = ratio * audio.duration;
-  });
 });
