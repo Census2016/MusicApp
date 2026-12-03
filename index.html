@@ -68,6 +68,7 @@
         <div class="playlist-action-bar">
           <button id="add-songs-btn" class="btn-primary-wide">+ Add Songs</button>
           <button id="add-folder-btn" class="btn-secondary">+ Folder</button>
+          <button id="recommend-songs-btn" class="btn-secondary">Recommend</button>
         </div>
 
         <div id="search-bar" class="search-bar-wrap hidden">
@@ -152,6 +153,18 @@
         <div class="modal-actions">
           <button type="button" id="cancel-rename-btn" class="btn-modal-cancel">Cancel</button>
           <button type="button" id="confirm-rename-btn" class="btn-modal-save">Save</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- RECOMMENDED SONGS MODAL -->
+    <div id="recommend-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="recommend-modal-title">
+      <div class="modal-card recommend-card">
+        <h3 id="recommend-modal-title" class="modal-title center-text">Recommended Songs</h3>
+        <p id="recommend-subtitle" class="modal-subtitle">Based on your playlist (via Wi-Fi)</p>
+        <div id="recommend-list" class="recommend-list"></div>
+        <div class="modal-actions center-actions">
+          <button type="button" id="close-recommend-btn" class="btn-modal-cancel wide-cancel">Close</button>
         </div>
       </div>
     </div>
