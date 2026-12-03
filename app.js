@@ -999,7 +999,7 @@ function escapeHtml(str) {
 
 // --- Delegated Click Handler for Recommend & Upgrade ---
 document.addEventListener('click', (e) => {
-  if (e.target.closest('#recommend-btn')) {
+  if (e.target.closest('#recommend-songs-btn') || e.target.closest('#recommend-btn')) {
     e.preventDefault();
     openRecommendations();
   } else if (e.target.closest('#upgrade-app-btn')) {
