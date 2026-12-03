@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bluewave-music-v8';
+const CACHE_NAME = 'bluewave-music-v9';
 const ASSETS = [
   './',
   './index.html',
@@ -31,8 +31,9 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
+
+  // Allow external API calls (such as iTunes Search / audio previews) to go directly to the network
   if (url.origin !== self.location.origin) {
-    event.respondWith(fetch(event.request));
     return;
   }
 
@@ -40,13 +41,11 @@ self.addEventListener('fetch', (event) => {
     caches.match(event.request, { ignoreSearch: true }).then((cached) => {
       if (cached) return cached;
 
-      return fetch(event.request)
-        .then((networkResponse) => networkResponse)
-        .catch(() => {
-          if (event.request.mode === 'navigate') {
-            return caches.match('./index.html');
-          }
-        });
+      return fetch(event.request).catch(() => {
+        if (event.request.mode === 'navigate') {
+          return caches.match('./index.html');
+        }
+      });
     })
   );
 });
