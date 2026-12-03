@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bluewave-music-v6';
+const CACHE_NAME = 'bluewave-music-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -30,8 +30,10 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
-  const requestUrl = new URL(event.request.url);
-  if (requestUrl.origin !== self.location.origin) {
+  const url = new URL(event.request.url);
+
+  // Let external requests (such as iTunes Search API / audio previews) bypass the local app cache
+  if (url.origin !== self.location.origin) {
     event.respondWith(fetch(event.request));
     return;
   }

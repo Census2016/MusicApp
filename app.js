@@ -14,12 +14,12 @@ let selectedIcon = '🎵';
 let activeObjectUrl = null;
 let toastTimer = null;
 
-// Preview audio for Recommended Songs
-const previewAudio = new Audio();
-let activePreviewBtn = null;
-
 const audio = new Audio();
 audio.preload = 'metadata';
+
+const previewAudio = new Audio();
+previewAudio.preload = 'none';
+let activePreviewBtn = null;
 
 // --- IndexedDB Setup ---
 function initDB() {
@@ -57,7 +57,7 @@ function getTrackBlob(trackId) {
   });
 }
 
-function getAllTrackRecords() {
+function getAllTrackBlobs() {
   return new Promise((resolve, reject) => {
     if (!db) return resolve([]);
     const tx = db.transaction(STORE_TRACKS, 'readonly');
@@ -294,12 +294,10 @@ function renderPlaylistDetail() {
       </button>
     `;
 
-    // Play on tapping song metadata
     row.querySelector('.song-meta').addEventListener('click', () => {
       startPlaylistPlayback(pl.id, originalIndex);
     });
 
-    // Numbered position input handler
     const posInput = row.querySelector('.pos-input');
     posInput.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -320,13 +318,11 @@ function renderPlaylistDetail() {
       }
     });
 
-    // Remove song
     row.querySelector('.delete-song-btn').addEventListener('click', (e) => {
       e.stopPropagation();
       removeTrackFromPlaylist(pl.id, originalIndex);
     });
 
-    // Touch & pointer drag reordering via handle
     const handle = row.querySelector('.drag-handle');
     attachDragReorder(handle, row, pl.id, originalIndex);
 
@@ -349,7 +345,6 @@ function moveTrackToPosition(playlistId, fromIndex, toIndex) {
   pl.tracks.splice(clampedTo, 0, moved);
   savePlaylists();
 
-  // Keep playback queue synced if playing from this playlist
   const activeTrack = playbackQueue[currentTrackIndex];
   if (activeTrack && activeTrack.playlistId === playlistId && !isShuffled) {
     playbackQueue = pl.tracks.map((t) => ({ ...t, playlistId: pl.id }));
@@ -432,15 +427,11 @@ async function importFilesToPlaylist(files, targetPlaylistId = null) {
 
   showToast(`Importing ${audioFiles.length} ${audioFiles.length === 1 ? 'song' : 'songs'}...`);
 
-  const existingRecords = await getAllTrackRecords();
-  const byFileName = new Map();
-  existingRecords.forEach((rec) => {
-    if (rec && rec.name) byFileName.set(rec.name.toLowerCase(), rec.id);
-  });
+  const existingBlobs = await getAllTrackBlobs();
+  const blobByName = new Map(existingBlobs.map((b) => [b.name, b.id]));
 
   for (const file of audioFiles) {
-    const lowerName = file.name.toLowerCase();
-    let trackId = byFileName.get(lowerName);
+    let trackId = blobByName.get(file.name);
     const meta = parseFileMetadata(file.name);
     const duration = await getAudioDuration(file);
 
@@ -451,34 +442,25 @@ async function importFilesToPlaylist(files, targetPlaylistId = null) {
         blob: file,
         name: file.name
       });
-      byFileName.set(lowerName, trackId);
+      blobByName.set(file.name, trackId);
     }
 
-    const unlinkedTrack = pl.tracks.find(
-      (t) => t.fileName && t.fileName.toLowerCase() === lowerName
-    );
-    if (unlinkedTrack) {
-      unlinkedTrack.id = trackId;
-      if (!unlinkedTrack.duration && duration) unlinkedTrack.duration = duration;
-    } else {
-      pl.tracks.push({
-        id: trackId,
-        title: meta.title,
-        artist: meta.artist,
-        duration,
-        fileName: file.name
-      });
-    }
-  }
-
-  // Re-link any tracks in other playlists restored from a backup matching these filenames
-  playlists.forEach((otherPl) => {
-    otherPl.tracks.forEach((t) => {
-      if (t.fileName && byFileName.has(t.fileName.toLowerCase())) {
-        t.id = byFileName.get(t.fileName.toLowerCase());
-      }
+    pl.tracks.push({
+      id: trackId,
+      fileName: file.name,
+      title: meta.title,
+      artist: meta.artist,
+      duration
     });
-  });
+
+    playlists.forEach((otherPl) => {
+      otherPl.tracks.forEach((t) => {
+        if (t.fileName === file.name) {
+          t.id = trackId;
+        }
+      });
+    });
+  }
 
   savePlaylists();
   showToast(`Added ${audioFiles.length} ${audioFiles.length === 1 ? 'song' : 'songs'} to "${pl.name}"`);
@@ -503,42 +485,25 @@ function removeTrackFromPlaylist(playlistId, index) {
   renderPlaylistDetail();
 }
 
-// --- Export & Import Playlist Backups ---
-async function exportPlaylistsBackup() {
+// --- Export & Import Playlist Backup ---
+function exportPlaylistsBackup() {
   if (playlists.length === 0) {
     showToast('No playlists to export.');
     return;
   }
 
-  const records = await getAllTrackRecords();
-  const idToName = new Map();
-  records.forEach((r) => {
-    if (r && r.id && r.name) idToName.set(r.id, r.name);
-  });
-
-  const backupData = {
+  const payload = {
     app: 'BlueWave Music Player',
     version: 1,
     exportedAt: new Date().toISOString(),
-    playlists: playlists.map((pl) => ({
-      id: pl.id,
-      name: pl.name,
-      icon: pl.icon || '🎵',
-      tracks: pl.tracks.map((t) => ({
-        id: t.id,
-        title: t.title,
-        artist: t.artist,
-        duration: t.duration || 0,
-        fileName: t.fileName || idToName.get(t.id) || ''
-      }))
-    }))
+    playlists: playlists
   };
 
-  const jsonStr = JSON.stringify(backupData, null, 2);
+  const jsonStr = JSON.stringify(payload, null, 2);
   const blob = new Blob([jsonStr], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
-  const dateTag = new Date().toISOString().slice(0, 10);
 
+  const dateTag = new Date().toISOString().slice(0, 10);
   const a = document.createElement('a');
   a.href = url;
   a.download = `bluewave-playlists-backup-${dateTag}.json`;
@@ -554,49 +519,45 @@ async function importPlaylistsBackup(file) {
   try {
     const text = await file.text();
     const parsed = JSON.parse(text);
-    const incoming = Array.isArray(parsed) ? parsed : parsed.playlists;
+    const importedList = Array.isArray(parsed) ? parsed : parsed.playlists;
 
-    if (!Array.isArray(incoming) || incoming.length === 0) {
+    if (!Array.isArray(importedList) || importedList.length === 0) {
       showToast('Invalid or empty backup file.');
       return;
     }
 
-    const records = await getAllTrackRecords();
-    const byId = new Set(records.map((r) => r.id));
-    const byName = new Map();
-    records.forEach((r) => {
-      if (r && r.name) byName.set(r.name.toLowerCase(), r.id);
-    });
+    const existingBlobs = await getAllTrackBlobs();
+    const blobByName = new Map(existingBlobs.map((b) => [b.name, b.id]));
+    const blobById = new Set(existingBlobs.map((b) => b.id));
 
     let addedCount = 0;
-
-    incoming.forEach((rawPl) => {
-      if (!rawPl || typeof rawPl.name !== 'string' || !Array.isArray(rawPl.tracks)) {
-        return;
+    for (const item of importedList) {
+      if (!item || typeof item.name !== 'string' || !Array.isArray(item.tracks)) {
+        continue;
       }
 
-      const restoredTracks = rawPl.tracks.map((t) => {
-        let resolvedId = t.id || generateId();
-        if (!byId.has(resolvedId) && t.fileName && byName.has(t.fileName.toLowerCase())) {
-          resolvedId = byName.get(t.fileName.toLowerCase());
+      const restoredTracks = item.tracks.map((t) => {
+        let resolvedId = t.id;
+        if (!blobById.has(resolvedId) && t.fileName && blobByName.has(t.fileName)) {
+          resolvedId = blobByName.get(t.fileName);
         }
         return {
-          id: resolvedId,
+          id: resolvedId || generateId(),
+          fileName: t.fileName || '',
           title: t.title || 'Unknown Title',
           artist: t.artist || 'Local Audio',
-          duration: t.duration || 0,
-          fileName: t.fileName || ''
+          duration: t.duration || 0
         };
       });
 
       playlists.push({
         id: generateId(),
-        name: rawPl.name,
-        icon: rawPl.icon || '🎵',
+        name: item.name,
+        icon: item.icon || '🎵',
         tracks: restoredTracks
       });
       addedCount++;
-    });
+    }
 
     if (addedCount === 0) {
       showToast('No valid playlists found in backup.');
@@ -612,148 +573,214 @@ async function importPlaylistsBackup(file) {
   }
 }
 
-// --- Wi-Fi Song Recommendations (iTunes Search API) ---
+// --- Wi-Fi Song Recommendations (JSONP + Fetch fallback) ---
 function stopPreviewAudio() {
   previewAudio.pause();
   previewAudio.src = '';
   if (activePreviewBtn) {
     activePreviewBtn.textContent = 'Preview';
-    activePreviewBtn.classList.remove('playing-preview');
+    activePreviewBtn.classList.remove('playing');
     activePreviewBtn = null;
   }
 }
 
-async function openRecommendations() {
-  const pl = playlists.find((p) => p.id === currentPlaylistId);
-  if (!pl) return;
+function queryItunesJsonp(term, limit = 8) {
+  return new Promise((resolve, reject) => {
+    const callbackName = 'itunesCb_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+    const script = document.createElement('script');
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('Request timed out'));
+    }, 8000);
+
+    function cleanup() {
+      clearTimeout(timer);
+      delete window[callbackName];
+      if (script.parentNode) script.parentNode.removeChild(script);
+    }
+
+    window[callbackName] = (data) => {
+      cleanup();
+      resolve((data && data.results) || []);
+    };
+
+    script.onerror = () => {
+      cleanup();
+      reject(new Error('Network error'));
+    };
+
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&entity=song&limit=${limit}&callback=${callbackName}`;
+    script.src = url;
+    document.body.appendChild(script);
+  });
+}
+
+async function openRecommendationsModal() {
+  stopPreviewAudio();
 
   if (!navigator.onLine) {
     showToast('Feature requires a Wifi Connection');
     return;
   }
 
-  if (pl.tracks.length === 0) {
-    showToast('Add at least one song first to get recommendations.');
+  const pl = playlists.find((p) => p.id === currentPlaylistId);
+  if (!pl || pl.tracks.length === 0) {
+    showToast('Add at least one song to this playlist first.');
     return;
   }
 
-  stopPreviewAudio();
-  recommendList.innerHTML = '';
-  recommendStatus.textContent = 'Searching for similar songs via Wi-Fi...';
-  recommendStatus.classList.remove('hidden');
-  recommendModal.classList.remove('hidden');
+  const modal = document.getElementById('recommend-modal');
+  const listEl = document.getElementById('recommend-list');
+  const statusEl = document.getElementById('recommend-status');
+
+  if (!modal || !listEl || !statusEl) {
+    showToast('Please tap the Upgrade icon next to My Playlists first.');
+    return;
+  }
+
+  listEl.innerHTML = '';
+  statusEl.textContent = 'Searching for recommendations via Wi-Fi...';
+  statusEl.classList.remove('hidden');
+  modal.classList.remove('hidden');
+
+  const existingTitles = new Set(
+    pl.tracks.map((t) => `${t.title.toLowerCase()}|${t.artist.toLowerCase()}`)
+  );
+
+  // Build search terms from artists first, falling back to cleaned song titles
+  const searchTerms = [];
+  const seenTerms = new Set();
+
+  for (const t of pl.tracks) {
+    const artistClean = (t.artist || '').trim();
+    if (artistClean && artistClean.toLowerCase() !== 'local audio' && !seenTerms.has(artistClean.toLowerCase())) {
+      seenTerms.add(artistClean.toLowerCase());
+      searchTerms.push(artistClean);
+    }
+    if (searchTerms.length >= 3) break;
+  }
+
+  if (searchTerms.length === 0) {
+    for (const t of pl.tracks) {
+      const titleClean = (t.title || '')
+        .replace(/\(.*?\)|\[.*?\]/g, '')
+        .replace(/^\d+[\.\-\s]+/, '')
+        .trim();
+      if (titleClean && !seenTerms.has(titleClean.toLowerCase())) {
+        seenTerms.add(titleClean.toLowerCase());
+        searchTerms.push(titleClean);
+      }
+      if (searchTerms.length >= 3) break;
+    }
+  }
 
   try {
-    const existingTitles = new Set(
-      pl.tracks.map((t) => t.title.toLowerCase().trim())
-    );
-
-    // Pick up to 3 seed queries from the playlist's tracks
-    const shuffledTracks = [...pl.tracks].sort(() => Math.random() - 0.5).slice(0, 3);
-    const seedTerms = shuffledTracks.map((t) => {
-      if (t.artist && t.artist.toLowerCase() !== 'local audio') {
-        return t.artist;
-      }
-      return t.title;
-    });
-
-    const uniqueSeeds = [...new Set(seedTerms)];
     const suggestions = [];
     const seenTrackIds = new Set();
 
-    for (const term of uniqueSeeds) {
-      const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&entity=song&limit=8`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Network error');
-      const data = await res.json();
-
-      if (data && Array.isArray(data.results)) {
-        for (const item of data.results) {
-          if (!item.trackName || !item.artistName) continue;
-          const lowerTitle = item.trackName.toLowerCase().trim();
-          if (existingTitles.has(lowerTitle)) continue;
-          if (seenTrackIds.has(item.trackId)) continue;
-
-          seenTrackIds.add(item.trackId);
-          suggestions.push({
-            title: item.trackName,
-            artist: item.artistName,
-            previewUrl: item.previewUrl || ''
-          });
+    for (const term of searchTerms) {
+      let results = [];
+      try {
+        results = await queryItunesJsonp(term, 8);
+      } catch {
+        const res = await fetch(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&entity=song&limit=8`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          results = data.results || [];
         }
       }
+
+      for (const item of results) {
+        if (!item.trackName || !item.artistName) continue;
+        if (seenTrackIds.has(item.trackId)) continue;
+        seenTrackIds.add(item.trackId);
+
+        const key = `${item.trackName.toLowerCase()}|${item.artistName.toLowerCase()}`;
+        if (existingTitles.has(key)) continue;
+
+        suggestions.push({
+          title: item.trackName,
+          artist: item.artistName,
+          previewUrl: item.previewUrl || ''
+        });
+
+        if (suggestions.length >= 8) break;
+      }
+      if (suggestions.length >= 8) break;
     }
 
-    const finalSuggestions = suggestions
-      .sort(() => Math.random() - 0.5)
-      .slice(0, 8);
-
-    if (finalSuggestions.length === 0) {
-      recommendStatus.textContent = 'No new recommendations found for these tracks.';
+    if (suggestions.length === 0) {
+      statusEl.textContent = 'No new recommendations found for these tracks.';
       return;
     }
 
-    recommendStatus.classList.add('hidden');
-    finalSuggestions.forEach((item, idx) => {
+    statusEl.classList.add('hidden');
+
+    suggestions.forEach((song, idx) => {
       const row = document.createElement('div');
-      row.className = 'rec-row';
+      row.className = 'recommend-row';
       row.innerHTML = `
-        <div class="rec-info">
-          <div class="rec-title">${idx + 1}. ${escapeHtml(item.title)} - ${escapeHtml(item.artist)}</div>
+        <div class="recommend-info">
+          <span class="recommend-num">${idx + 1}.</span>
+          <span class="recommend-text">${escapeHtml(song.title)} - ${escapeHtml(song.artist)}</span>
         </div>
-        ${
-          item.previewUrl
-            ? `<button type="button" class="rec-preview-btn">Preview</button>`
-            : `<span class="rec-no-preview">No sample</span>`
-        }
+        <button type="button" class="recommend-preview-btn" ${song.previewUrl ? '' : 'disabled'}>
+          ${song.previewUrl ? 'Preview' : 'No Sample'}
+        </button>
       `;
 
-      const prevBtnEl = row.querySelector('.rec-preview-btn');
-      if (prevBtnEl && item.previewUrl) {
-        prevBtnEl.addEventListener('click', () => {
-          if (activePreviewBtn === prevBtnEl && !previewAudio.paused) {
+      const previewBtn = row.querySelector('.recommend-preview-btn');
+      if (song.previewUrl) {
+        previewBtn.addEventListener('click', () => {
+          if (activePreviewBtn === previewBtn && !previewAudio.paused) {
             stopPreviewAudio();
             return;
           }
 
-          stopPreviewAudio();
-          // Pause main local player if playing
           if (!audio.paused) {
             audio.pause();
             updatePlayPauseIcon(false);
           }
 
-          previewAudio.src = item.previewUrl;
-          previewAudio.play().then(() => {
-            prevBtnEl.textContent = 'Stop';
-            prevBtnEl.classList.add('playing-preview');
-            activePreviewBtn = prevBtnEl;
-          }).catch(() => {
-            showToast('Could not play audio preview.');
+          stopPreviewAudio();
+          activePreviewBtn = previewBtn;
+          previewBtn.textContent = 'Stop';
+          previewBtn.classList.add('playing');
+          previewAudio.src = song.previewUrl;
+          previewAudio.play().catch(() => {
+            stopPreviewAudio();
+            showToast('Feature requires a Wifi Connection');
           });
         });
       }
 
-      recommendList.appendChild(row);
+      listEl.appendChild(row);
     });
   } catch (err) {
     console.error('Recommendation error:', err);
-    recommendStatus.textContent = 'Feature requires a Wifi Connection';
+    statusEl.textContent = 'Feature requires a Wifi Connection';
+    showToast('Feature requires a Wifi Connection');
   }
 }
 
-previewAudio.addEventListener('ended', () => {
-  stopPreviewAudio();
-});
+previewAudio.addEventListener('ended', stopPreviewAudio);
 
-// --- Manual App Upgrade (Replaces Pull-to-Refresh Gesture) ---
+function closeRecommendationsModal() {
+  stopPreviewAudio();
+  const modal = document.getElementById('recommend-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+// --- Manual App Upgrade (Replaces Swipe Pull-to-Refresh) ---
 async function upgradeApp() {
   if (!navigator.onLine) {
     showToast('Connect to Wi-Fi to check for app upgrades.');
     return;
   }
 
-  showToast('Checking for app upgrade...');
+  showToast('Checking for app upgrades...');
 
   try {
     if ('serviceWorker' in navigator) {
@@ -780,10 +807,9 @@ async function upgradeApp() {
 
 // --- Playback & Media Session ---
 function startPlaylistPlayback(playlistId, startIndex = 0, shuffle = false) {
+  stopPreviewAudio();
   const pl = playlists.find((p) => p.id === playlistId);
   if (!pl || pl.tracks.length === 0) return;
-
-  stopPreviewAudio();
 
   isShuffled = shuffle;
   let items = pl.tracks.map((t) => ({ ...t, playlistId: pl.id }));
@@ -804,6 +830,7 @@ function startPlaylistPlayback(playlistId, startIndex = 0, shuffle = false) {
 }
 
 function quickPlayAll() {
+  stopPreviewAudio();
   const allTracks = [];
   playlists.forEach((pl) => {
     pl.tracks.forEach((t) => {
@@ -815,8 +842,6 @@ function quickPlayAll() {
     showToast('Add some songs first using + Folder or inside a playlist.');
     return;
   }
-
-  stopPreviewAudio();
 
   isShuffled = true;
   for (let i = allTracks.length - 1; i > 0; i--) {
@@ -836,10 +861,8 @@ async function playTrackAtIndex(index) {
 
   const record = await getTrackBlob(track.id);
   if (!record || !record.blob) {
-    showToast(`Audio file missing for "${track.title}". Re-import your music folder to relink.`);
-    if (playbackQueue.length > 1) {
-      playNext();
-    }
+    showToast(`Audio file missing for "${track.title}". Re-import your music folder to link it.`);
+    playNext();
     return;
   }
 
@@ -872,8 +895,8 @@ async function playTrackAtIndex(index) {
 
 function togglePlayPause() {
   if (!audio.src) return;
-  stopPreviewAudio();
   if (audio.paused) {
+    stopPreviewAudio();
     audio.play();
     updatePlayPauseIcon(true);
   } else {
@@ -926,79 +949,77 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
-// --- Event Listeners ---
-document.getElementById('back-btn').addEventListener('click', goHome);
-document.getElementById('quick-play-btn').addEventListener('click', quickPlayAll);
-
-// Upgrade App Button
-const upgradeAppBtn = document.getElementById('upgrade-app-btn');
-if (upgradeAppBtn) {
-  upgradeAppBtn.addEventListener('click', upgradeApp);
-}
-
-// Export & Import Playlist Backups
-document.getElementById('export-backup-btn').addEventListener('click', exportPlaylistsBackup);
-
-document.getElementById('import-backup-btn').addEventListener('click', () => {
-  backupFileInput.value = '';
-  backupFileInput.click();
+// --- Delegated & Direct Event Listeners ---
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#recommend-btn')) {
+    openRecommendationsModal();
+  } else if (e.target.closest('#close-recommend-btn')) {
+    closeRecommendationsModal();
+  } else if (e.target.closest('#upgrade-app-btn')) {
+    upgradeApp();
+  }
 });
 
-backupFileInput.addEventListener('change', (e) => {
+document.getElementById('back-btn')?.addEventListener('click', goHome);
+document.getElementById('quick-play-btn')?.addEventListener('click', quickPlayAll);
+
+// Export & Import Playlist Backup
+document.getElementById('export-backup-btn')?.addEventListener('click', exportPlaylistsBackup);
+
+document.getElementById('import-backup-btn')?.addEventListener('click', () => {
+  if (backupFileInput) {
+    backupFileInput.value = '';
+    backupFileInput.click();
+  }
+});
+
+backupFileInput?.addEventListener('change', (e) => {
   if (e.target.files && e.target.files.length > 0) {
     importPlaylistsBackup(e.target.files[0]);
   }
 });
 
-// Recommend Songs Modal
-document.getElementById('recommend-songs-btn').addEventListener('click', openRecommendations);
-
-document.getElementById('close-recommend-btn').addEventListener('click', () => {
-  stopPreviewAudio();
-  recommendModal.classList.add('hidden');
-});
-
 // Add songs (multi-select) inside playlist
-document.getElementById('add-songs-btn').addEventListener('click', () => {
+document.getElementById('add-songs-btn')?.addEventListener('click', () => {
   fileInputMulti.value = '';
   fileInputMulti.click();
 });
 
-fileInputMulti.addEventListener('change', (e) => {
+fileInputMulti?.addEventListener('change', (e) => {
   if (e.target.files && e.target.files.length > 0) {
     importFilesToPlaylist(e.target.files, currentPlaylistId);
   }
 });
 
 // Add entire folder inside playlist or from home header
-document.getElementById('add-folder-btn').addEventListener('click', () => {
+document.getElementById('add-folder-btn')?.addEventListener('click', () => {
   folderInput.value = '';
   folderInput.click();
 });
 
-document.getElementById('import-folder-home-btn').addEventListener('click', () => {
+document.getElementById('import-folder-home-btn')?.addEventListener('click', () => {
   folderInput.value = '';
   folderInput.click();
 });
 
-folderInput.addEventListener('change', (e) => {
+folderInput?.addEventListener('change', (e) => {
   if (e.target.files && e.target.files.length > 0) {
     importFilesToPlaylist(e.target.files, currentPlaylistId);
   }
 });
 
 // Create Playlist Modal
-document.getElementById('new-playlist-fab').addEventListener('click', () => {
+document.getElementById('new-playlist-fab')?.addEventListener('click', () => {
   newPlaylistNameInput.value = '';
   createModal.classList.remove('hidden');
   newPlaylistNameInput.focus();
 });
 
-document.getElementById('cancel-create-btn').addEventListener('click', () => {
+document.getElementById('cancel-create-btn')?.addEventListener('click', () => {
   createModal.classList.add('hidden');
 });
 
-iconPicker.addEventListener('click', (e) => {
+iconPicker?.addEventListener('click', (e) => {
   const btn = e.target.closest('.icon-opt');
   if (!btn) return;
   iconPicker.querySelectorAll('.icon-opt').forEach((b) => b.classList.remove('selected'));
@@ -1006,7 +1027,7 @@ iconPicker.addEventListener('click', (e) => {
   selectedIcon = btn.dataset.icon;
 });
 
-document.getElementById('confirm-create-btn').addEventListener('click', () => {
+document.getElementById('confirm-create-btn')?.addEventListener('click', () => {
   const name = newPlaylistNameInput.value.trim();
   if (!name) return;
   const newPl = {
@@ -1023,7 +1044,7 @@ document.getElementById('confirm-create-btn').addEventListener('click', () => {
   openPlaylist(newPl.id);
 });
 
-newPlaylistNameInput.addEventListener('keydown', (e) => {
+newPlaylistNameInput?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     document.getElementById('confirm-create-btn').click();
@@ -1031,7 +1052,7 @@ newPlaylistNameInput.addEventListener('keydown', (e) => {
 });
 
 // Rename & Delete Playlist
-document.getElementById('rename-playlist-btn').addEventListener('click', () => {
+document.getElementById('rename-playlist-btn')?.addEventListener('click', () => {
   const pl = playlists.find((p) => p.id === currentPlaylistId);
   if (!pl) return;
   renamePlaylistInput.value = pl.name;
@@ -1039,11 +1060,11 @@ document.getElementById('rename-playlist-btn').addEventListener('click', () => {
   renamePlaylistInput.focus();
 });
 
-document.getElementById('cancel-rename-btn').addEventListener('click', () => {
+document.getElementById('cancel-rename-btn')?.addEventListener('click', () => {
   renameModal.classList.add('hidden');
 });
 
-document.getElementById('confirm-rename-btn').addEventListener('click', () => {
+document.getElementById('confirm-rename-btn')?.addEventListener('click', () => {
   const pl = playlists.find((p) => p.id === currentPlaylistId);
   const newName = renamePlaylistInput.value.trim();
   if (pl && newName) {
@@ -1055,14 +1076,14 @@ document.getElementById('confirm-rename-btn').addEventListener('click', () => {
   }
 });
 
-renamePlaylistInput.addEventListener('keydown', (e) => {
+renamePlaylistInput?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     document.getElementById('confirm-rename-btn').click();
   }
 });
 
-document.getElementById('delete-playlist-btn').addEventListener('click', () => {
+document.getElementById('delete-playlist-btn')?.addEventListener('click', () => {
   const pl = playlists.find((p) => p.id === currentPlaylistId);
   if (!pl) return;
   if (confirm(`Delete playlist "${pl.name}"?`)) {
@@ -1076,7 +1097,7 @@ document.getElementById('delete-playlist-btn').addEventListener('click', () => {
 });
 
 // Search Toggle
-document.getElementById('toggle-search-btn').addEventListener('click', () => {
+document.getElementById('toggle-search-btn')?.addEventListener('click', () => {
   searchBar.classList.toggle('hidden');
   if (!searchBar.classList.contains('hidden')) {
     songSearchInput.focus();
@@ -1087,15 +1108,15 @@ document.getElementById('toggle-search-btn').addEventListener('click', () => {
   }
 });
 
-songSearchInput.addEventListener('input', (e) => {
+songSearchInput?.addEventListener('input', (e) => {
   searchQuery = e.target.value;
   renderPlaylistDetail();
 });
 
 // Audio & Player Controls
-playPauseBtn.addEventListener('click', togglePlayPause);
-nextBtn.addEventListener('click', playNext);
-prevBtn.addEventListener('click', playPrev);
+playPauseBtn?.addEventListener('click', togglePlayPause);
+nextBtn?.addEventListener('click', playNext);
+prevBtn?.addEventListener('click', playPrev);
 
 audio.addEventListener('ended', playNext);
 audio.addEventListener('loadedmetadata', () => {
@@ -1114,7 +1135,7 @@ audio.addEventListener('timeupdate', () => {
   }
 });
 
-progressBar.addEventListener('input', () => {
+progressBar?.addEventListener('input', () => {
   if (!audio.duration) return;
   audio.currentTime = (progressBar.value / 100) * audio.duration;
 });
