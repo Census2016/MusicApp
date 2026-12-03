@@ -19,27 +19,9 @@
         <div class="header-row">
           <h1 class="header-title">My Playlists</h1>
           <div class="header-actions">
-            <button id="export-backup-btn" class="icon-btn" title="Export Playlist Backup" aria-label="Export Playlist Backup">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="7 10 12 15 17 10"></polyline>
-                <line x1="12" y1="15" x2="12" y2="3"></line>
-              </svg>
-            </button>
-            <button id="import-backup-btn" class="icon-btn" title="Import Playlist Backup" aria-label="Import Playlist Backup">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="17 8 12 3 7 8"></polyline>
-                <line x1="12" y1="3" x2="12" y2="15"></line>
-              </svg>
-            </button>
-            <button id="import-folder-home-btn" class="icon-btn" title="Import Entire Music Folder" aria-label="Import Entire Music Folder">
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-                <line x1="12" y1="11" x2="12" y2="17"></line>
-                <line x1="9" y1="14" x2="15" y2="14"></line>
-              </svg>
-            </button>
+            <button id="export-backup-btn" class="text-btn" title="Export Playlist Backup" aria-label="Export Playlist Backup">Export</button>
+            <button id="import-backup-btn" class="text-btn" title="Import Playlist Backup" aria-label="Import Playlist Backup">Import</button>
+            <button id="import-folder-home-btn" class="text-btn" title="Import Entire Music Folder" aria-label="Import Entire Music Folder">+ Folder</button>
           </div>
         </div>
         <button id="quick-play-btn" class="btn-primary-wide">
@@ -51,7 +33,7 @@
         <div id="playlists-container" class="playlist-list"></div>
         <div id="empty-home" class="empty-state hidden">
           <p>No playlists yet.</p>
-          <p>Tap the <strong>+</strong> button below to create your first playlist, or tap the folder icon above to import your Moto E Music folder.</p>
+          <p>Tap the <strong>+</strong> button below to create your first playlist, or tap <strong>+ Folder</strong> above to import your Moto E Music folder.</p>
         </div>
       </main>
 
@@ -77,24 +59,9 @@
           <h2 id="current-playlist-title" class="header-title">Playlist</h2>
 
           <div class="header-actions">
-            <button id="rename-playlist-btn" class="icon-btn" title="Rename Playlist" aria-label="Rename Playlist">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 20h9"></path>
-                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-              </svg>
-            </button>
-            <button id="toggle-search-btn" class="icon-btn" title="Filter Songs" aria-label="Filter Songs">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-              </svg>
-            </button>
-            <button id="delete-playlist-btn" class="icon-btn danger" title="Delete Playlist" aria-label="Delete Playlist">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="3 6 5 6 21 6"></polyline>
-                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg>
-            </button>
+            <button id="rename-playlist-btn" class="text-btn" title="Rename Playlist" aria-label="Rename Playlist">Rename</button>
+            <button id="toggle-search-btn" class="text-btn" title="Filter Songs" aria-label="Filter Songs">Search</button>
+            <button id="delete-playlist-btn" class="text-btn danger" title="Delete Playlist" aria-label="Delete Playlist">Delete</button>
           </div>
         </div>
 
@@ -155,7 +122,7 @@
     <!-- HIDDEN FILE INPUTS -->
     <input type="file" id="file-input-multi" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac,.opus" multiple class="hidden" />
     <input type="file" id="folder-input" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac,.opus" webkitdirectory directory multiple class="hidden" />
-    <input type="file" id="backup-import-input" accept=".json,application/json" class="hidden" />
+    <input type="file" id="backup-file-input" accept=".json,application/json" class="hidden" />
 
     <!-- CREATE PLAYLIST MODAL -->
     <div id="create-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
