@@ -53,6 +53,16 @@ function getTrackBlob(trackId) {
   });
 }
 
+function getAllTrackRecords() {
+  return new Promise((resolve, reject) => {
+    if (!db) return resolve([]);
+    const tx = db.transaction(STORE_TRACKS, 'readonly');
+    const req = tx.objectStore(STORE_TRACKS).getAll();
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = (e) => reject(e.target.error);
+  });
+}
+
 function deleteTrackBlobIfUnused(trackId) {
   const isUsed = playlists.some((pl) => pl.tracks.some((t) => t.id === trackId));
   if (isUsed || !db) return;
@@ -126,7 +136,130 @@ function showToast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toast.classList.add('hidden');
-  }, 2600);
+  }, 3000);
+}
+
+// --- Backup Export & Import ---
+async function exportPlaylistBackup() {
+  if (playlists.length === 0) {
+    showToast('No playlists to export.');
+    return;
+  }
+
+  const allRecords = await getAllTrackRecords();
+  const fileNameById = new Map(allRecords.map((rec) => [rec.id, rec.name]));
+
+  const backupData = {
+    app: 'BlueWave Music Player',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    playlists: playlists.map((pl) => ({
+      id: pl.id,
+      name: pl.name,
+      icon: pl.icon || '🎵',
+      tracks: pl.tracks.map((t) => ({
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        duration: t.duration || 0,
+        fileName: t.fileName || fileNameById.get(t.id) || ''
+      }))
+    }))
+  };
+
+  const jsonStr = JSON.stringify(backupData, null, 2);
+  const blob = new Blob([jsonStr], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `bluewave-playlists-backup-${dateStamp}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+
+  showToast(`Exported ${playlists.length} ${playlists.length === 1 ? 'playlist' : 'playlists'}`);
+}
+
+async function importPlaylistBackup(file) {
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+
+    if (!parsed || !Array.isArray(parsed.playlists)) {
+      showToast('Invalid playlist backup file.');
+      return;
+    }
+
+    const allRecords = await getAllTrackRecords();
+    const existingIds = new Set(allRecords.map((r) => r.id));
+    const idByFileName = new Map();
+    const idByTitle = new Map();
+
+    allRecords.forEach((rec) => {
+      if (rec.name) {
+        idByFileName.set(rec.name.toLowerCase(), rec.id);
+        const meta = parseFileMetadata(rec.name);
+        idByTitle.set(meta.title.toLowerCase(), rec.id);
+      }
+    });
+
+    const existingPlaylistIds = new Set(playlists.map((p) => p.id));
+    let addedCount = 0;
+
+    for (const incomingPl of parsed.playlists) {
+      if (!incomingPl || typeof incomingPl.name !== 'string') continue;
+
+      const restoredTracks = (Array.isArray(incomingPl.tracks) ? incomingPl.tracks : []).map((t) => {
+        let resolvedId = t.id;
+        if (!existingIds.has(resolvedId)) {
+          if (t.fileName && idByFileName.has(t.fileName.toLowerCase())) {
+            resolvedId = idByFileName.get(t.fileName.toLowerCase());
+          } else if (t.title && idByTitle.has(t.title.toLowerCase())) {
+            resolvedId = idByTitle.get(t.title.toLowerCase());
+          }
+        }
+        return {
+          id: resolvedId || generateId(),
+          title: t.title || 'Unknown Track',
+          artist: t.artist || 'Local Audio',
+          duration: t.duration || 0,
+          fileName: t.fileName || ''
+        };
+      });
+
+      let newId = incomingPl.id;
+      let newName = incomingPl.name;
+      if (!newId || existingPlaylistIds.has(newId)) {
+        newId = generateId();
+        if (playlists.some((p) => p.name.toLowerCase() === newName.toLowerCase())) {
+          newName = `${newName} (Restored)`;
+        }
+      }
+
+      existingPlaylistIds.add(newId);
+      playlists.push({
+        id: newId,
+        name: newName,
+        icon: incomingPl.icon || '🎵',
+        tracks: restoredTracks
+      });
+      addedCount++;
+    }
+
+    if (addedCount === 0) {
+      showToast('No playlists found in backup file.');
+      return;
+    }
+
+    savePlaylists();
+    renderHome();
+    showToast(`Imported ${addedCount} ${addedCount === 1 ? 'playlist' : 'playlists'}`);
+  } catch {
+    showToast('Could not read backup file.');
+  }
 }
 
 // --- DOM Elements ---
@@ -143,6 +276,7 @@ const songSearchInput = document.getElementById('song-search-input');
 // Inputs
 const fileInputMulti = document.getElementById('file-input-multi');
 const folderInput = document.getElementById('folder-input');
+const backupImportInput = document.getElementById('backup-import-input');
 
 // Modals
 const createModal = document.getElementById('create-modal');
@@ -413,23 +547,56 @@ async function importFilesToPlaylist(files, targetPlaylistId = null) {
 
   showToast(`Importing ${audioFiles.length} ${audioFiles.length === 1 ? 'song' : 'songs'}...`);
 
+  const allRecords = await getAllTrackRecords();
+  const existingByName = new Map(allRecords.map((r) => [r.name.toLowerCase(), r]));
+
   for (const file of audioFiles) {
-    const id = generateId();
     const meta = parseFileMetadata(file.name);
     const duration = await getAudioDuration(file);
+    const existingRecord = existingByName.get(file.name.toLowerCase());
 
-    await saveTrackBlob({
-      id,
-      blob: file,
-      name: file.name
+    let trackId;
+    if (existingRecord) {
+      trackId = existingRecord.id;
+      await saveTrackBlob({
+        id: trackId,
+        blob: file,
+        name: file.name
+      });
+    } else {
+      trackId = generateId();
+      await saveTrackBlob({
+        id: trackId,
+        blob: file,
+        name: file.name
+      });
+      existingByName.set(file.name.toLowerCase(), { id: trackId, name: file.name });
+    }
+
+    // Relink any restored playlist entries matching this file name or title
+    playlists.forEach((otherPl) => {
+      otherPl.tracks.forEach((t) => {
+        if (
+          (t.fileName && t.fileName.toLowerCase() === file.name.toLowerCase()) ||
+          t.title.toLowerCase() === meta.title.toLowerCase()
+        ) {
+          t.id = trackId;
+          t.fileName = file.name;
+          if (!t.duration && duration) t.duration = duration;
+        }
+      });
     });
 
-    pl.tracks.push({
-      id,
-      title: meta.title,
-      artist: meta.artist,
-      duration
-    });
+    const alreadyInTarget = pl.tracks.some((t) => t.id === trackId);
+    if (!alreadyInTarget) {
+      pl.tracks.push({
+        id: trackId,
+        title: meta.title,
+        artist: meta.artist,
+        duration,
+        fileName: file.name
+      });
+    }
   }
 
   savePlaylists();
@@ -502,14 +669,20 @@ function quickPlayAll() {
   playTrackAtIndex(0);
 }
 
-async function playTrackAtIndex(index) {
+async function playTrackAtIndex(index, skippedCount = 0) {
   if (index < 0 || index >= playbackQueue.length) return;
+  if (skippedCount >= playbackQueue.length) {
+    showToast('Audio files missing for these tracks. Re-import your Music folder.');
+    return;
+  }
+
   currentTrackIndex = index;
   const track = playbackQueue[currentTrackIndex];
 
   const record = await getTrackBlob(track.id);
   if (!record || !record.blob) {
-    playNext();
+    const nextIdx = (currentTrackIndex + 1) % playbackQueue.length;
+    playTrackAtIndex(nextIdx, skippedCount + 1);
     return;
   }
 
@@ -598,6 +771,20 @@ function escapeHtml(str) {
 // --- Event Listeners ---
 document.getElementById('back-btn').addEventListener('click', goHome);
 document.getElementById('quick-play-btn').addEventListener('click', quickPlayAll);
+
+// Export & Import Playlist Backup
+document.getElementById('export-backup-btn').addEventListener('click', exportPlaylistBackup);
+
+document.getElementById('import-backup-btn').addEventListener('click', () => {
+  backupImportInput.value = '';
+  backupImportInput.click();
+});
+
+backupImportInput.addEventListener('change', (e) => {
+  if (e.target.files && e.target.files.length > 0) {
+    importPlaylistBackup(e.target.files[0]);
+  }
+});
 
 // Add songs (multi-select) inside playlist
 document.getElementById('add-songs-btn').addEventListener('click', () => {

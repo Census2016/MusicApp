@@ -19,6 +19,20 @@
         <div class="header-row">
           <h1 class="header-title">My Playlists</h1>
           <div class="header-actions">
+            <button id="export-backup-btn" class="icon-btn" title="Export Playlist Backup" aria-label="Export Playlist Backup">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+            </button>
+            <button id="import-backup-btn" class="icon-btn" title="Import Playlist Backup" aria-label="Import Playlist Backup">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+            </button>
             <button id="import-folder-home-btn" class="icon-btn" title="Import Entire Music Folder" aria-label="Import Entire Music Folder">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
@@ -141,6 +155,7 @@
     <!-- HIDDEN FILE INPUTS -->
     <input type="file" id="file-input-multi" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac,.opus" multiple class="hidden" />
     <input type="file" id="folder-input" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac,.opus" webkitdirectory directory multiple class="hidden" />
+    <input type="file" id="backup-import-input" accept=".json,application/json" class="hidden" />
 
     <!-- CREATE PLAYLIST MODAL -->
     <div id="create-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
