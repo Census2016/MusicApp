@@ -14,12 +14,12 @@ let selectedIcon = '🎵';
 let activeObjectUrl = null;
 let toastTimer = null;
 
+// Preview audio for Recommended Songs
+const previewAudio = new Audio();
+let activePreviewBtn = null;
+
 const audio = new Audio();
 audio.preload = 'metadata';
-
-const previewAudio = new Audio();
-let activePreviewUrl = null;
-let activePreviewBtn = null;
 
 // --- IndexedDB Setup ---
 function initDB() {
@@ -57,7 +57,7 @@ function getTrackBlob(trackId) {
   });
 }
 
-function getAllStoredTracks() {
+function getAllTrackRecords() {
   return new Promise((resolve, reject) => {
     if (!db) return resolve([]);
     const tx = db.transaction(STORE_TRACKS, 'readonly');
@@ -223,7 +223,6 @@ function openPlaylist(id) {
 }
 
 function goHome() {
-  stopPreviewAudio();
   currentPlaylistId = null;
   playlistView.classList.remove('active');
   playlistView.classList.add('hidden');
@@ -350,6 +349,7 @@ function moveTrackToPosition(playlistId, fromIndex, toIndex) {
   pl.tracks.splice(clampedTo, 0, moved);
   savePlaylists();
 
+  // Keep playback queue synced if playing from this playlist
   const activeTrack = playbackQueue[currentTrackIndex];
   if (activeTrack && activeTrack.playlistId === playlistId && !isShuffled) {
     playbackQueue = pl.tracks.map((t) => ({ ...t, playlistId: pl.id }));
@@ -432,33 +432,53 @@ async function importFilesToPlaylist(files, targetPlaylistId = null) {
 
   showToast(`Importing ${audioFiles.length} ${audioFiles.length === 1 ? 'song' : 'songs'}...`);
 
-  const existingStored = await getAllStoredTracks();
-  const existingByName = new Map(existingStored.map((r) => [r.name, r]));
+  const existingRecords = await getAllTrackRecords();
+  const byFileName = new Map();
+  existingRecords.forEach((rec) => {
+    if (rec && rec.name) byFileName.set(rec.name.toLowerCase(), rec.id);
+  });
 
   for (const file of audioFiles) {
+    const lowerName = file.name.toLowerCase();
+    let trackId = byFileName.get(lowerName);
     const meta = parseFileMetadata(file.name);
     const duration = await getAudioDuration(file);
 
-    let trackId;
-    if (existingByName.has(file.name)) {
-      trackId = existingByName.get(file.name).id;
-    } else {
+    if (!trackId) {
       trackId = generateId();
       await saveTrackBlob({
         id: trackId,
         blob: file,
         name: file.name
       });
+      byFileName.set(lowerName, trackId);
     }
 
-    pl.tracks.push({
-      id: trackId,
-      title: meta.title,
-      artist: meta.artist,
-      duration,
-      fileName: file.name
-    });
+    const unlinkedTrack = pl.tracks.find(
+      (t) => t.fileName && t.fileName.toLowerCase() === lowerName
+    );
+    if (unlinkedTrack) {
+      unlinkedTrack.id = trackId;
+      if (!unlinkedTrack.duration && duration) unlinkedTrack.duration = duration;
+    } else {
+      pl.tracks.push({
+        id: trackId,
+        title: meta.title,
+        artist: meta.artist,
+        duration,
+        fileName: file.name
+      });
+    }
   }
+
+  // Re-link any tracks in other playlists restored from a backup matching these filenames
+  playlists.forEach((otherPl) => {
+    otherPl.tracks.forEach((t) => {
+      if (t.fileName && byFileName.has(t.fileName.toLowerCase())) {
+        t.id = byFileName.get(t.fileName.toLowerCase());
+      }
+    });
+  });
 
   savePlaylists();
   showToast(`Added ${audioFiles.length} ${audioFiles.length === 1 ? 'song' : 'songs'} to "${pl.name}"`);
@@ -490,10 +510,13 @@ async function exportPlaylistsBackup() {
     return;
   }
 
-  const storedTracks = await getAllStoredTracks();
-  const idToFileName = new Map(storedTracks.map((r) => [r.id, r.name]));
+  const records = await getAllTrackRecords();
+  const idToName = new Map();
+  records.forEach((r) => {
+    if (r && r.id && r.name) idToName.set(r.id, r.name);
+  });
 
-  const backupPayload = {
+  const backupData = {
     app: 'BlueWave Music Player',
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -506,19 +529,19 @@ async function exportPlaylistsBackup() {
         title: t.title,
         artist: t.artist,
         duration: t.duration || 0,
-        fileName: t.fileName || idToFileName.get(t.id) || ''
+        fileName: t.fileName || idToName.get(t.id) || ''
       }))
     }))
   };
 
-  const jsonStr = JSON.stringify(backupPayload, null, 2);
+  const jsonStr = JSON.stringify(backupData, null, 2);
   const blob = new Blob([jsonStr], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
+  const dateTag = new Date().toISOString().slice(0, 10);
 
-  const dateStr = new Date().toISOString().slice(0, 10);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `bluewave-playlists-backup-${dateStr}.json`;
+  a.download = `bluewave-playlists-backup-${dateTag}.json`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -530,29 +553,35 @@ async function exportPlaylistsBackup() {
 async function importPlaylistsBackup(file) {
   try {
     const text = await file.text();
-    const data = JSON.parse(text);
+    const parsed = JSON.parse(text);
+    const incoming = Array.isArray(parsed) ? parsed : parsed.playlists;
 
-    if (!data || !Array.isArray(data.playlists)) {
-      showToast('Invalid backup file format.');
+    if (!Array.isArray(incoming) || incoming.length === 0) {
+      showToast('Invalid or empty backup file.');
       return;
     }
 
-    const storedTracks = await getAllStoredTracks();
-    const idSet = new Set(storedTracks.map((r) => r.id));
-    const nameToId = new Map(storedTracks.map((r) => [r.name, r.id]));
+    const records = await getAllTrackRecords();
+    const byId = new Set(records.map((r) => r.id));
+    const byName = new Map();
+    records.forEach((r) => {
+      if (r && r.name) byName.set(r.name.toLowerCase(), r.id);
+    });
 
-    let importedCount = 0;
+    let addedCount = 0;
 
-    data.playlists.forEach((pl) => {
-      if (!pl || typeof pl.name !== 'string' || !Array.isArray(pl.tracks)) return;
+    incoming.forEach((rawPl) => {
+      if (!rawPl || typeof rawPl.name !== 'string' || !Array.isArray(rawPl.tracks)) {
+        return;
+      }
 
-      const restoredTracks = pl.tracks.map((t) => {
-        let resolvedId = t.id;
-        if (!idSet.has(resolvedId) && t.fileName && nameToId.has(t.fileName)) {
-          resolvedId = nameToId.get(t.fileName);
+      const restoredTracks = rawPl.tracks.map((t) => {
+        let resolvedId = t.id || generateId();
+        if (!byId.has(resolvedId) && t.fileName && byName.has(t.fileName.toLowerCase())) {
+          resolvedId = byName.get(t.fileName.toLowerCase());
         }
         return {
-          id: resolvedId || generateId(),
+          id: resolvedId,
           title: t.title || 'Unknown Title',
           artist: t.artist || 'Local Audio',
           duration: t.duration || 0,
@@ -562,32 +591,31 @@ async function importPlaylistsBackup(file) {
 
       playlists.push({
         id: generateId(),
-        name: pl.name,
-        icon: pl.icon || '🎵',
+        name: rawPl.name,
+        icon: rawPl.icon || '🎵',
         tracks: restoredTracks
       });
-      importedCount++;
+      addedCount++;
     });
 
-    if (importedCount === 0) {
-      showToast('No playlists found in backup file.');
+    if (addedCount === 0) {
+      showToast('No valid playlists found in backup.');
       return;
     }
 
     savePlaylists();
     renderHome();
-    showToast(`Imported ${importedCount} ${importedCount === 1 ? 'playlist' : 'playlists'}`);
+    showToast(`Imported ${addedCount} ${addedCount === 1 ? 'playlist' : 'playlists'}`);
   } catch (err) {
     console.error('Backup import error:', err);
     showToast('Could not read backup file.');
   }
 }
 
-// --- Wi-Fi Song Recommendations ---
+// --- Wi-Fi Song Recommendations (iTunes Search API) ---
 function stopPreviewAudio() {
   previewAudio.pause();
   previewAudio.src = '';
-  activePreviewUrl = null;
   if (activePreviewBtn) {
     activePreviewBtn.textContent = 'Preview';
     activePreviewBtn.classList.remove('playing-preview');
@@ -595,142 +623,167 @@ function stopPreviewAudio() {
   }
 }
 
-function togglePreviewSample(previewUrl, btn) {
-  if (!previewUrl) {
-    showToast('No audio preview available for this track.');
-    return;
-  }
+async function openRecommendations() {
+  const pl = playlists.find((p) => p.id === currentPlaylistId);
+  if (!pl) return;
 
-  if (activePreviewUrl === previewUrl && !previewAudio.paused) {
-    stopPreviewAudio();
-    return;
-  }
-
-  stopPreviewAudio();
-
-  if (!audio.paused) {
-    audio.pause();
-    updatePlayPauseIcon(false);
-    if (currentPlaylistId) renderPlaylistDetail();
-  }
-
-  activePreviewUrl = previewUrl;
-  activePreviewBtn = btn;
-  btn.textContent = 'Stop';
-  btn.classList.add('playing-preview');
-
-  previewAudio.src = previewUrl;
-  previewAudio.play().catch(() => {
-    stopPreviewAudio();
-    showToast('Unable to play preview.');
-  });
-}
-
-previewAudio.addEventListener('ended', stopPreviewAudio);
-
-async function openRecommendationsModal() {
   if (!navigator.onLine) {
     showToast('Feature requires a Wifi Connection');
     return;
   }
 
-  const pl = playlists.find((p) => p.id === currentPlaylistId);
-  if (!pl) return;
-
   if (pl.tracks.length === 0) {
-    showToast('Add at least 1 song to this playlist first.');
+    showToast('Add at least one song first to get recommendations.');
     return;
   }
 
   stopPreviewAudio();
   recommendList.innerHTML = '';
-  recommendStatus.textContent = 'Finding song recommendations via Wi-Fi...';
+  recommendStatus.textContent = 'Searching for similar songs via Wi-Fi...';
+  recommendStatus.classList.remove('hidden');
   recommendModal.classList.remove('hidden');
 
   try {
-    // Build search queries from up to 3 tracks/artists in the playlist
-    const existingKeys = new Set(
-      pl.tracks.map((t) => `${t.title.toLowerCase()}|${t.artist.toLowerCase()}`)
+    const existingTitles = new Set(
+      pl.tracks.map((t) => t.title.toLowerCase().trim())
     );
 
-    const sampleTracks = [...pl.tracks]
-      .sort(() => Math.random() - 0.5)
-      .slice(0, 3);
-
-    const queries = sampleTracks.map((t) => {
+    // Pick up to 3 seed queries from the playlist's tracks
+    const shuffledTracks = [...pl.tracks].sort(() => Math.random() - 0.5).slice(0, 3);
+    const seedTerms = shuffledTracks.map((t) => {
       if (t.artist && t.artist.toLowerCase() !== 'local audio') {
         return t.artist;
       }
       return t.title;
     });
 
-    const uniqueQueries = [...new Set(queries)];
-    const candidateMap = new Map();
+    const uniqueSeeds = [...new Set(seedTerms)];
+    const suggestions = [];
+    const seenTrackIds = new Set();
 
-    for (const q of uniqueQueries) {
-      const url = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=10`;
+    for (const term of uniqueSeeds) {
+      const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&entity=song&limit=8`;
       const res = await fetch(url);
-      if (!res.ok) throw new Error('Network response failed');
+      if (!res.ok) throw new Error('Network error');
       const data = await res.json();
 
-      if (Array.isArray(data.results)) {
-        data.results.forEach((item) => {
-          const title = (item.trackName || '').trim();
-          const artist = (item.artistName || '').trim();
-          const key = `${title.toLowerCase()}|${artist.toLowerCase()}`;
-          if (!title || !artist || existingKeys.has(key) || candidateMap.has(key)) {
-            return;
-          }
-          candidateMap.set(key, {
-            title,
-            artist,
+      if (data && Array.isArray(data.results)) {
+        for (const item of data.results) {
+          if (!item.trackName || !item.artistName) continue;
+          const lowerTitle = item.trackName.toLowerCase().trim();
+          if (existingTitles.has(lowerTitle)) continue;
+          if (seenTrackIds.has(item.trackId)) continue;
+
+          seenTrackIds.add(item.trackId);
+          suggestions.push({
+            title: item.trackName,
+            artist: item.artistName,
             previewUrl: item.previewUrl || ''
           });
-        });
+        }
       }
     }
 
-    const suggestions = Array.from(candidateMap.values())
+    const finalSuggestions = suggestions
       .sort(() => Math.random() - 0.5)
-      .slice(0, 6);
+      .slice(0, 8);
 
-    if (suggestions.length === 0) {
+    if (finalSuggestions.length === 0) {
       recommendStatus.textContent = 'No new recommendations found for these tracks.';
       return;
     }
 
-    recommendStatus.textContent = 'Based on your playlist (via Wi-Fi)';
-    recommendList.innerHTML = '';
-
-    suggestions.forEach((song, idx) => {
+    recommendStatus.classList.add('hidden');
+    finalSuggestions.forEach((item, idx) => {
       const row = document.createElement('div');
-      row.className = 'recommend-row';
+      row.className = 'rec-row';
       row.innerHTML = `
-        <div class="recommend-info">
-          <div class="recommend-title">${idx + 1}. ${escapeHtml(song.title)} - ${escapeHtml(song.artist)}</div>
+        <div class="rec-info">
+          <div class="rec-title">${idx + 1}. ${escapeHtml(item.title)} - ${escapeHtml(item.artist)}</div>
         </div>
-        <button type="button" class="btn-preview">Preview</button>
+        ${
+          item.previewUrl
+            ? `<button type="button" class="rec-preview-btn">Preview</button>`
+            : `<span class="rec-no-preview">No sample</span>`
+        }
       `;
 
-      const previewBtn = row.querySelector('.btn-preview');
-      previewBtn.addEventListener('click', () => {
-        togglePreviewSample(song.previewUrl, previewBtn);
-      });
+      const prevBtnEl = row.querySelector('.rec-preview-btn');
+      if (prevBtnEl && item.previewUrl) {
+        prevBtnEl.addEventListener('click', () => {
+          if (activePreviewBtn === prevBtnEl && !previewAudio.paused) {
+            stopPreviewAudio();
+            return;
+          }
+
+          stopPreviewAudio();
+          // Pause main local player if playing
+          if (!audio.paused) {
+            audio.pause();
+            updatePlayPauseIcon(false);
+          }
+
+          previewAudio.src = item.previewUrl;
+          previewAudio.play().then(() => {
+            prevBtnEl.textContent = 'Stop';
+            prevBtnEl.classList.add('playing-preview');
+            activePreviewBtn = prevBtnEl;
+          }).catch(() => {
+            showToast('Could not play audio preview.');
+          });
+        });
+      }
 
       recommendList.appendChild(row);
     });
   } catch (err) {
-    console.error('Recommendation fetch error:', err);
-    recommendModal.classList.add('hidden');
-    showToast('Feature requires a Wifi Connection');
+    console.error('Recommendation error:', err);
+    recommendStatus.textContent = 'Feature requires a Wifi Connection';
+  }
+}
+
+previewAudio.addEventListener('ended', () => {
+  stopPreviewAudio();
+});
+
+// --- Manual App Upgrade (Replaces Pull-to-Refresh Gesture) ---
+async function upgradeApp() {
+  if (!navigator.onLine) {
+    showToast('Connect to Wi-Fi to check for app upgrades.');
+    return;
+  }
+
+  showToast('Checking for app upgrade...');
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      for (const reg of registrations) {
+        await reg.update();
+      }
+    }
+
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
+    }
+
+    showToast('Upgrading app...');
+    setTimeout(() => {
+      window.location.reload();
+    }, 600);
+  } catch (err) {
+    console.error('Upgrade error:', err);
+    window.location.reload();
   }
 }
 
 // --- Playback & Media Session ---
 function startPlaylistPlayback(playlistId, startIndex = 0, shuffle = false) {
-  stopPreviewAudio();
   const pl = playlists.find((p) => p.id === playlistId);
   if (!pl || pl.tracks.length === 0) return;
+
+  stopPreviewAudio();
 
   isShuffled = shuffle;
   let items = pl.tracks.map((t) => ({ ...t, playlistId: pl.id }));
@@ -751,7 +804,6 @@ function startPlaylistPlayback(playlistId, startIndex = 0, shuffle = false) {
 }
 
 function quickPlayAll() {
-  stopPreviewAudio();
   const allTracks = [];
   playlists.forEach((pl) => {
     pl.tracks.forEach((t) => {
@@ -763,6 +815,8 @@ function quickPlayAll() {
     showToast('Add some songs first using + Folder or inside a playlist.');
     return;
   }
+
+  stopPreviewAudio();
 
   isShuffled = true;
   for (let i = allTracks.length - 1; i > 0; i--) {
@@ -782,7 +836,10 @@ async function playTrackAtIndex(index) {
 
   const record = await getTrackBlob(track.id);
   if (!record || !record.blob) {
-    showToast(`Audio file missing for "${track.title}". Re-import its folder to restore.`);
+    showToast(`Audio file missing for "${track.title}". Re-import your music folder to relink.`);
+    if (playbackQueue.length > 1) {
+      playNext();
+    }
     return;
   }
 
@@ -815,8 +872,8 @@ async function playTrackAtIndex(index) {
 
 function togglePlayPause() {
   if (!audio.src) return;
+  stopPreviewAudio();
   if (audio.paused) {
-    stopPreviewAudio();
     audio.play();
     updatePlayPauseIcon(true);
   } else {
@@ -873,6 +930,12 @@ function escapeHtml(str) {
 document.getElementById('back-btn').addEventListener('click', goHome);
 document.getElementById('quick-play-btn').addEventListener('click', quickPlayAll);
 
+// Upgrade App Button
+const upgradeAppBtn = document.getElementById('upgrade-app-btn');
+if (upgradeAppBtn) {
+  upgradeAppBtn.addEventListener('click', upgradeApp);
+}
+
 // Export & Import Playlist Backups
 document.getElementById('export-backup-btn').addEventListener('click', exportPlaylistsBackup);
 
@@ -887,8 +950,8 @@ backupFileInput.addEventListener('change', (e) => {
   }
 });
 
-// Recommendations Modal
-document.getElementById('recommend-songs-btn').addEventListener('click', openRecommendationsModal);
+// Recommend Songs Modal
+document.getElementById('recommend-songs-btn').addEventListener('click', openRecommendations);
 
 document.getElementById('close-recommend-btn').addEventListener('click', () => {
   stopPreviewAudio();

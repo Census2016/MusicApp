@@ -17,6 +17,13 @@
     <section id="home-view" class="view active" aria-label="My Playlists">
       <header class="top-header">
         <div class="header-row">
+          <button id="upgrade-app-btn" class="icon-btn" title="Check for App Updates" aria-label="Upgrade App">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <polyline points="1 20 1 14 7 14"></polyline>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+            </svg>
+          </button>
           <h1 class="header-title">My Playlists</h1>
           <div class="header-actions">
             <button id="export-backup-btn" class="text-btn" title="Export Playlist Backup" aria-label="Export Playlist Backup">Export</button>
@@ -158,13 +165,13 @@
     </div>
 
     <!-- RECOMMENDED SONGS MODAL -->
-    <div id="recommend-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="recommend-modal-title">
-      <div class="modal-card recommend-card">
-        <h3 id="recommend-modal-title" class="modal-title center-text">Recommended Songs</h3>
-        <p id="recommend-subtitle" class="modal-subtitle">Based on your playlist (via Wi-Fi)</p>
+    <div id="recommend-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3 class="modal-title">Recommended Songs</h3>
+        <p class="modal-subtitle">Based on your playlist (via Wi-Fi)</p>
         <div id="recommend-list" class="recommend-list"></div>
-        <div class="modal-actions center-actions">
-          <button type="button" id="close-recommend-btn" class="btn-modal-cancel wide-cancel">Close</button>
+        <div class="modal-actions">
+          <button type="button" id="close-recommend-btn" class="btn-modal-save">Close</button>
         </div>
       </div>
     </div>

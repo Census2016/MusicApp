@@ -23,6 +23,10 @@
   --danger: #ef4444;
 }
 
+html, body {
+  overscroll-behavior-y: none;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   background-color: var(--bg-dark);
@@ -71,12 +75,19 @@ body {
   margin-bottom: 14px;
 }
 
+.header-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
 .header-title {
-  font-size: 1.45rem;
+  font-size: 1.42rem;
   font-weight: 700;
   letter-spacing: -0.02em;
   flex: 1;
-  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -93,9 +104,9 @@ body {
   background: rgba(30, 41, 59, 0.75);
   border: 1px solid var(--border-subtle);
   color: var(--text-main);
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -109,14 +120,18 @@ body {
   background: var(--bg-card-hover);
 }
 
+.icon-btn.danger {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
 .text-btn {
-  background: rgba(30, 41, 59, 0.85);
+  background: rgba(30, 41, 59, 0.82);
   border: 1px solid var(--border-subtle);
   color: var(--text-main);
-  height: 36px;
-  padding: 0 10px;
+  padding: 7px 10px;
   border-radius: 10px;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -131,8 +146,7 @@ body {
   background: var(--bg-card-hover);
 }
 
-.text-btn.danger,
-.icon-btn.danger {
+.text-btn.danger {
   color: #fca5a5;
   border-color: rgba(239, 68, 68, 0.35);
 }
@@ -167,7 +181,8 @@ body {
 
 .playlist-action-bar .btn-primary-wide {
   flex: 1;
-  padding: 12px 12px;
+  padding: 12px 10px;
+  font-size: 0.88rem;
 }
 
 .btn-secondary {
@@ -175,8 +190,8 @@ body {
   color: #bfdbfe;
   border: 1px solid rgba(59, 130, 246, 0.35);
   border-radius: 14px;
-  padding: 12px 12px;
-  font-size: 0.88rem;
+  padding: 12px 11px;
+  font-size: 0.86rem;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -184,9 +199,11 @@ body {
   gap: 5px;
   cursor: pointer;
   white-space: nowrap;
+  transition: background 0.15s, transform 0.1s;
 }
 
 .btn-secondary:active {
+  transform: scale(0.97);
   background: rgba(30, 58, 138, 0.7);
 }
 
@@ -597,18 +614,12 @@ body {
 .modal-title {
   font-size: 1.15rem;
   font-weight: 700;
-  margin-bottom: 14px;
+  margin-bottom: 6px;
 }
 
-.recommend-modal-card .modal-title {
-  margin-bottom: 4px;
-  text-align: center;
-}
-
-.recommend-subtitle {
-  font-size: 0.84rem;
+.modal-subtitle {
+  font-size: 0.82rem;
   color: var(--text-muted);
-  text-align: center;
   margin-bottom: 14px;
 }
 
@@ -618,14 +629,8 @@ body {
   gap: 8px;
   overflow-y: auto;
   max-height: 52vh;
+  margin-bottom: 16px;
   padding-right: 2px;
-}
-
-.recommend-status {
-  text-align: center;
-  color: var(--text-muted);
-  font-size: 0.9rem;
-  padding: 24px 10px;
 }
 
 .recommend-row {
@@ -633,10 +638,10 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.85);
+  background: #0b1220;
   border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 10px 12px;
 }
 
 .recommend-info {
@@ -644,7 +649,7 @@ body {
   min-width: 0;
 }
 
-.recommend-song-title {
+.recommend-title {
   font-size: 0.92rem;
   font-weight: 600;
   color: var(--text-main);
@@ -653,7 +658,7 @@ body {
   text-overflow: ellipsis;
 }
 
-.recommend-song-artist {
+.recommend-artist {
   font-size: 0.78rem;
   color: var(--text-muted);
   margin-top: 2px;
@@ -662,28 +667,28 @@ body {
   text-overflow: ellipsis;
 }
 
-.btn-preview {
+.preview-btn {
   background: linear-gradient(135deg, var(--blue-bright), var(--blue-primary));
   color: #fff;
   border: none;
-  border-radius: 10px;
+  border-radius: 9px;
   padding: 7px 12px;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-.btn-preview.playing-preview {
-  background: #1d4ed8;
-  box-shadow: 0 0 12px var(--blue-glow);
+.preview-btn.playing {
+  background: #ef4444;
 }
 
-.btn-preview:disabled {
-  background: rgba(51, 65, 85, 0.6);
+.recommend-status {
+  text-align: center;
+  padding: 24px 12px;
   color: var(--text-muted);
-  cursor: default;
+  font-size: 0.9rem;
 }
 
 .modal-input {
@@ -694,6 +699,7 @@ body {
   padding: 12px 14px;
   color: var(--text-main);
   font-size: 1rem;
+  margin-top: 8px;
   margin-bottom: 14px;
   outline: none;
 }
@@ -728,11 +734,6 @@ body {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-}
-
-.recommend-actions {
-  justify-content: center;
-  margin-top: 16px;
 }
 
 .btn-modal-cancel {

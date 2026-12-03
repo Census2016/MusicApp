@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bluewave-music-v5';
+const CACHE_NAME = 'bluewave-music-v6';
 const ASSETS = [
   './',
   './index.html',
@@ -30,8 +30,9 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
-  const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) {
+  const requestUrl = new URL(event.request.url);
+  if (requestUrl.origin !== self.location.origin) {
+    event.respondWith(fetch(event.request));
     return;
   }
 
