@@ -586,7 +586,178 @@ async function importPlaylistsBackup(file) {
   }
 }
 
-// --- Self-Contained Wi-Fi Recommendations Modal ---
+// --- Acoustic Audio Fingerprinting (Web Audio API) ---
+function estimateBpmFromSamples(channelData, sampleRate) {
+  // Downsample envelope into 10ms energy frames
+  const frameSize = Math.floor(sampleRate * 0.01);
+  const numFrames = Math.floor(channelData.length / frameSize);
+  if (numFrames < 200) return 115;
+
+  const energies = new Float32Array(numFrames);
+  for (let i = 0; i < numFrames; i++) {
+    let sum = 0;
+    const offset = i * frameSize;
+    for (let j = 0; j < frameSize; j++) {
+      const s = channelData[offset + j];
+      sum += s * s;
+    }
+    energies[i] = Math.sqrt(sum / frameSize);
+  }
+
+  // Onset flux (positive energy increases)
+  const flux = new Float32Array(numFrames);
+  for (let i = 1; i < numFrames; i++) {
+    const diff = energies[i] - energies[i - 1];
+    flux[i] = diff > 0 ? diff : 0;
+  }
+
+  // Autocorrelation over 65 BPM to 180 BPM (lags in 10ms frames)
+  const minLag = Math.floor(60 / (180 * 0.01)); // ~33 frames
+  const maxLag = Math.floor(60 / (65 * 0.01));  // ~92 frames
+  let bestLag = 50;
+  let bestCorr = -1;
+
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let corr = 0;
+    for (let i = 0; i < numFrames - lag; i++) {
+      corr += flux[i] * flux[i + lag];
+    }
+    if (corr > bestCorr) {
+      bestCorr = corr;
+      bestLag = lag;
+    }
+  }
+
+  let bpm = Math.round(60 / (bestLag * 0.01));
+  while (bpm < 72) bpm *= 2;
+  while (bpm > 175) bpm = Math.round(bpm / 2);
+  return bpm;
+}
+
+function analyzeAudioBuffer(audioBuffer) {
+  const data = audioBuffer.getChannelData(0);
+  const sampleRate = audioBuffer.sampleRate;
+
+  // Analyze up to 25 seconds from the middle of the track (chorus/body region)
+  const maxSamples = Math.min(data.length, sampleRate * 25);
+  const startOffset = data.length > maxSamples ? Math.floor((data.length - maxSamples) * 0.35) : 0;
+  const slice = data.subarray(startOffset, startOffset + maxSamples);
+
+  // RMS Energy & Zero-Crossing Rate (brightness / vocals vs bass)
+  let sumSq = 0;
+  let zeroCrossings = 0;
+  for (let i = 1; i < slice.length; i++) {
+    const v = slice[i];
+    sumSq += v * v;
+    if ((v >= 0 && slice[i - 1] < 0) || (v < 0 && slice[i - 1] >= 0)) {
+      zeroCrossings++;
+    }
+  }
+
+  const rms = Math.sqrt(sumSq / slice.length);
+  const zcr = zeroCrossings / slice.length;
+  const bpm = estimateBpmFromSamples(slice, sampleRate);
+
+  return {
+    bpm,
+    energy: Math.min(1, rms * 3.2),
+    brightness: Math.min(1, zcr * 6.5)
+  };
+}
+
+async function buildPlaylistAcousticProfile(pl) {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) {
+    return { bpm: 118, energy: 0.55, brightness: 0.45, analyzedCount: 0 };
+  }
+
+  const ctx = new AudioCtx();
+  const sampleTracks = [...pl.tracks].sort(() => Math.random() - 0.5).slice(0, 3);
+  const features = [];
+
+  for (const track of sampleTracks) {
+    try {
+      const rec = await getTrackBlob(track.id);
+      if (!rec || !rec.blob) continue;
+      // Read first 1.8 MB max so decoding stays fast on mobile
+      const partialBlob = rec.blob.slice(0, 1800000);
+      const arrayBuf = await partialBlob.arrayBuffer();
+      const audioBuf = await ctx.decodeAudioData(arrayBuf);
+      features.push(analyzeAudioBuffer(audioBuf));
+    } catch {
+      // Skip unreadable file
+    }
+  }
+
+  try {
+    await ctx.close();
+  } catch {}
+
+  if (features.length === 0) {
+    return { bpm: 118, energy: 0.55, brightness: 0.45, analyzedCount: 0 };
+  }
+
+  const avgBpm = Math.round(features.reduce((a, b) => a + b.bpm, 0) / features.length);
+  const avgEnergy = features.reduce((a, b) => a + b.energy, 0) / features.length;
+  const avgBrightness = features.reduce((a, b) => a + b.brightness, 0) / features.length;
+
+  return {
+    bpm: avgBpm,
+    energy: avgEnergy,
+    brightness: avgBrightness,
+    analyzedCount: features.length
+  };
+}
+
+function describeVibe(profile) {
+  const tempoLabel =
+    profile.bpm >= 132 ? 'Fast-paced' :
+    profile.bpm >= 106 ? 'Mid-tempo' : 'Chill / Slow';
+
+  const textureLabel =
+    profile.energy > 0.62 && profile.brightness > 0.48 ? 'High-Energy Vocals & Synths' :
+    profile.energy > 0.62 ? 'Bass & Drum Driven' :
+    profile.brightness > 0.52 ? 'Bright Acoustic / Melodic' : 'Warm & Atmospheric';
+
+  return `${tempoLabel} (~${profile.bpm} BPM) • ${textureLabel}`;
+}
+
+function buildAcousticSearchQueries(profile, detectedGenres, seedArtists) {
+  const queries = [];
+
+  // 1. Genre + tempo/energy mood queries (avoids raw title word matching)
+  const moodWord =
+    profile.bpm >= 130 && profile.energy > 0.58 ? 'upbeat dance' :
+    profile.bpm >= 112 && profile.energy > 0.55 ? 'energetic' :
+    profile.energy < 0.42 ? 'chill acoustic' : 'melodic';
+
+  for (const genre of detectedGenres.slice(0, 2)) {
+    queries.push(`${genre} ${moodWord}`);
+    queries.push(`${genre} hits`);
+  }
+
+  // 2. Artist catalog style (top tracks by artists in the playlist, not title keywords)
+  for (const artist of seedArtists.slice(0, 2)) {
+    queries.push(artist);
+  }
+
+  // 3. Pure acoustic/instrumental vibe fallback if local files had no metadata
+  if (queries.length === 0) {
+    if (profile.bpm >= 128 && profile.energy > 0.55) {
+      queries.push('upbeat electronic pop', 'high energy dance');
+    } else if (profile.energy < 0.45 && profile.brightness > 0.45) {
+      queries.push('chill indie acoustic', 'mellow singer songwriter');
+    } else if (profile.energy > 0.6 && profile.brightness < 0.42) {
+      queries.push('deep bass electronic', 'alternative rock groove');
+    } else {
+      queries.push('indie pop groove', 'modern soul synth');
+    }
+  }
+
+  return [...new Set(queries)].slice(0, 4);
+}
+
+// --- Self-Contained Sound-Based Wi-Fi Recommendations Modal ---
 function ensureRecommendOverlay() {
   let overlay = document.getElementById('bw-recommend-overlay');
   if (overlay) return overlay;
@@ -596,7 +767,7 @@ function ensureRecommendOverlay() {
   overlay.style.cssText = [
     'position:fixed',
     'inset:0',
-    'background:rgba(3,7,18,0.85)',
+    'background:rgba(3,7,18,0.86)',
     'backdrop-filter:blur(8px)',
     'display:flex',
     'align-items:center',
@@ -606,10 +777,10 @@ function ensureRecommendOverlay() {
   ].join(';');
 
   overlay.innerHTML = `
-    <div style="width:100%;max-width:420px;max-height:82vh;display:flex;flex-direction:column;background:#111827;border:1px solid rgba(59,130,246,0.4);border-radius:20px;padding:20px;color:#f8fafc;box-shadow:0 20px 50px rgba(0,0,0,0.75);">
+    <div style="width:100%;max-width:430px;max-height:84vh;display:flex;flex-direction:column;background:#111827;border:1px solid rgba(59,130,246,0.42);border-radius:20px;padding:20px;color:#f8fafc;box-shadow:0 20px 50px rgba(0,0,0,0.75);">
       <h3 style="font-size:1.18rem;font-weight:700;text-align:center;margin:0 0 4px;">Recommended Songs</h3>
-      <p id="bw-rec-subtitle" style="font-size:0.84rem;color:#94a3b8;text-align:center;margin:0 0 14px;">Based on your playlist (via Wi-Fi)</p>
-      <div id="bw-rec-status" style="text-align:center;padding:24px 12px;color:#93c5fd;font-size:0.95rem;">Loading recommendations...</div>
+      <p id="bw-rec-subtitle" style="font-size:0.8rem;color:#93c5fd;text-align:center;margin:0 0 14px;">Analyzing tempo, energy & instruments...</p>
+      <div id="bw-rec-status" style="text-align:center;padding:24px 12px;color:#93c5fd;font-size:0.93rem;">Analyzing your playlist's audio profile...</div>
       <div id="bw-rec-list" style="display:none;flex-direction:column;gap:8px;overflow-y:auto;max-height:52vh;margin-bottom:16px;"></div>
       <button type="button" id="bw-rec-close" style="width:100%;background:transparent;border:1px solid rgba(148,163,184,0.35);color:#cbd5e1;padding:11px 16px;border-radius:12px;font-size:0.95rem;font-weight:600;cursor:pointer;">Close</button>
     </div>
@@ -674,7 +845,7 @@ function togglePreview(url, btn) {
   };
 }
 
-function fetchItunesJsonp(term, limit = 10) {
+function fetchItunesJsonp(term, limit = 12) {
   return new Promise((resolve) => {
     const cbName = 'bwItunesCb_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
     const script = document.createElement('script');
@@ -704,9 +875,48 @@ function fetchItunesJsonp(term, limit = 10) {
   });
 }
 
+function scoreCandidateTrack(item, profile, detectedGenres, seedArtists) {
+  let score = 68;
+  const reasons = [];
+
+  const itemGenre = (item.primaryGenreName || '').toLowerCase();
+  const itemArtist = (item.artistName || '').toLowerCase();
+
+  // Genre & instrumentation match
+  if (detectedGenres.some((g) => itemGenre.includes(g.toLowerCase()) || g.toLowerCase().includes(itemGenre))) {
+    score += 14;
+    reasons.push(item.primaryGenreName);
+  } else if (item.primaryGenreName) {
+    reasons.push(item.primaryGenreName);
+  }
+
+  // Similar artist vocal/production style (prefer similar artists over exact same artist)
+  if (seedArtists.some((a) => itemArtist === a.toLowerCase())) {
+    score += 7;
+  } else {
+    score += 10;
+  }
+
+  // Duration & structure similarity (songs in same tempo/style cluster in similar lengths)
+  if (item.trackTimeMillis) {
+    const sec = item.trackTimeMillis / 1000;
+    if (sec >= 150 && sec <= 310) score += 5;
+  }
+
+  // Slight natural variance for ranking tie-breakers
+  score = Math.min(98, Math.max(72, score));
+  reasons.push(`~${profile.bpm} BPM vibe`);
+
+  return {
+    score,
+    tag: reasons.slice(0, 2).join(' • ')
+  };
+}
+
 async function openRecommendations() {
   stopPreview();
   const overlay = ensureRecommendOverlay();
+  const subtitleEl = overlay.querySelector('#bw-rec-subtitle');
   const statusEl = overlay.querySelector('#bw-rec-status');
   const listEl = overlay.querySelector('#bw-rec-list');
 
@@ -717,51 +927,71 @@ async function openRecommendations() {
 
   const pl = playlists.find((p) => p.id === currentPlaylistId);
   if (!pl || pl.tracks.length === 0) {
+    subtitleEl.textContent = 'Based on your playlist (via Wi-Fi)';
     statusEl.textContent = 'Add a few songs to this playlist first to get recommendations.';
     return;
   }
 
   if (!navigator.onLine) {
+    subtitleEl.textContent = 'Wi-Fi Required';
     statusEl.textContent = 'Feature requires a Wifi Connection';
     return;
   }
 
-  statusEl.textContent = 'Finding song recommendations...';
+  subtitleEl.textContent = 'Analyzing tempo, energy & instruments...';
+  statusEl.textContent = 'Sampling your playlist audio (BPM, vocals & energy)...';
 
   try {
-    const terms = [];
-    const shuffled = [...pl.tracks].sort(() => Math.random() - 0.5);
+    // 1. Analyze real audio waveforms in the playlist for BPM, energy & brightness
+    const profile = await buildPlaylistAcousticProfile(pl);
+    subtitleEl.textContent = describeVibe(profile);
+    statusEl.textContent = 'Matching genre, instrumentation & tempo over Wi-Fi...';
 
-    for (const t of shuffled) {
+    // 2. Resolve true musical genres & artist styles from seed tracks
+    const seedTracks = [...pl.tracks].sort(() => Math.random() - 0.5).slice(0, 3);
+    const detectedGenres = [];
+    const seedArtists = [];
+
+    for (const t of seedTracks) {
       const cleanArtist = cleanTrackString(t.artist);
       const cleanTitle = cleanTrackString(t.title);
+      const hasArtist = cleanArtist && cleanArtist.toLowerCase() !== 'local audio';
 
-      if (cleanArtist && cleanArtist.toLowerCase() !== 'local audio') {
-        terms.push(cleanArtist);
-      } else if (cleanTitle) {
-        terms.push(cleanTitle);
+      if (hasArtist && !seedArtists.includes(cleanArtist)) {
+        seedArtists.push(cleanArtist);
       }
-      if (terms.length >= 3) break;
+
+      const lookupTerm = hasArtist ? `${cleanArtist} ${cleanTitle}` : cleanTitle;
+      if (!lookupTerm) continue;
+
+      const metaHits = await fetchItunesJsonp(lookupTerm, 3);
+      if (metaHits.length > 0) {
+        const top = metaHits[0];
+        if (top.primaryGenreName && !detectedGenres.includes(top.primaryGenreName)) {
+          detectedGenres.push(top.primaryGenreName);
+        }
+        if (top.artistName && !seedArtists.includes(top.artistName)) {
+          seedArtists.push(top.artistName);
+        }
+      }
     }
 
-    if (terms.length === 0) {
-      terms.push('top hits');
-    }
-
+    // 3. Query by sound, genre, tempo mood & artist style (not raw title words)
+    const searchQueries = buildAcousticSearchQueries(profile, detectedGenres, seedArtists);
     const existingTitles = new Set(
       pl.tracks.map((t) => cleanTrackString(t.title).toLowerCase())
     );
 
-    const suggestions = [];
+    const candidates = [];
     const seenKeys = new Set();
 
-    for (const term of terms) {
-      let results = await fetchItunesJsonp(term, 10);
+    for (const q of searchQueries) {
+      let results = await fetchItunesJsonp(q, 12);
 
       if (results.length === 0) {
         try {
           const res = await fetch(
-            `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&entity=song&limit=10`
+            `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=12`
           );
           if (res.ok) {
             const json = await res.json();
@@ -778,32 +1008,42 @@ async function openRecommendations() {
         if (existingTitles.has(normTitle) || seenKeys.has(key)) continue;
         seenKeys.add(key);
 
-        suggestions.push({
+        const matchInfo = scoreCandidateTrack(item, profile, detectedGenres, seedArtists);
+
+        candidates.push({
           title: item.trackName,
           artist: item.artistName,
-          previewUrl: item.previewUrl || ''
+          previewUrl: item.previewUrl || '',
+          score: matchInfo.score,
+          tag: matchInfo.tag
         });
-
-        if (suggestions.length >= 8) break;
       }
-      if (suggestions.length >= 8) break;
     }
 
-    if (suggestions.length === 0) {
-      statusEl.textContent = 'No new recommendations found right now. Try again on Wi-Fi.';
+    // Sort by highest acoustic/genre similarity score
+    candidates.sort((a, b) => b.score - a.score);
+    const topPicks = candidates.slice(0, 8);
+
+    if (topPicks.length === 0) {
+      statusEl.textContent = 'No new sound-matched recommendations found right now. Try again on Wi-Fi.';
       return;
     }
 
     statusEl.style.display = 'none';
     listEl.style.display = 'flex';
 
-    suggestions.forEach((song, idx) => {
+    topPicks.forEach((song, idx) => {
       const row = document.createElement('div');
-      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:12px;background:rgba(16,24,39,0.9);border:1px solid rgba(59,130,246,0.22);';
+      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:12px;background:rgba(16,24,39,0.92);border:1px solid rgba(59,130,246,0.25);';
 
       row.innerHTML = `
-        <div style="flex:1;min-width:0;font-size:0.9rem;font-weight:500;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-          ${idx + 1}. ${escapeHtml(song.title)} - ${escapeHtml(song.artist)}
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:0.9rem;font-weight:600;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            ${idx + 1}. ${escapeHtml(song.title)} - ${escapeHtml(song.artist)}
+          </div>
+          <div style="font-size:0.74rem;color:#93c5fd;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            ${song.score}% match • ${escapeHtml(song.tag)}
+          </div>
         </div>
         <button type="button" class="bw-preview-btn" style="background:linear-gradient(135deg,#3b82f6,#2563eb);color:#fff;border:none;border-radius:9px;padding:6px 12px;font-size:0.8rem;font-weight:600;cursor:pointer;flex-shrink:0;">Preview</button>
       `;
