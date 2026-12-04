@@ -1,5 +1,5 @@
-const CACHE_NAME = 'bluewave-music-v11';
-const ASSETS = [
+const CACHE_NAME = 'bluewave-music-v12';
+const RELATIVE_ASSETS = [
   './',
   './index.html',
   './style.css',
@@ -9,7 +9,16 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then(async (cache) => {
+      const urls = RELATIVE_ASSETS.map((path) => new URL(path, self.location).href);
+      for (const url of urls) {
+        const req = new Request(url, { cache: 'reload' });
+        const res = await fetch(req);
+        if (res.ok) {
+          await cache.put(url, res);
+        }
+      }
+    })
   );
   self.skipWaiting();
 });
@@ -37,14 +46,41 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Always serve cached index.html for offline navigation requests
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request)
+        .then((networkRes) => {
+          if (networkRes && networkRes.ok) {
+            const copy = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(new URL('./index.html', self.location).href, copy);
+            });
+          }
+          return networkRes;
+        })
+        .catch(async () => {
+          const indexUrl = new URL('./index.html', self.location).href;
+          return (
+            (await caches.match(indexUrl, { ignoreSearch: true })) ||
+            (await caches.match('./index.html', { ignoreSearch: true })) ||
+            (await caches.match('./', { ignoreSearch: true }))
+          );
+        })
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((cached) => {
       if (cached) return cached;
 
-      return fetch(event.request).catch(() => {
-        if (event.request.mode === 'navigate') {
-          return caches.match('./index.html');
+      return fetch(event.request).then((networkRes) => {
+        if (networkRes && networkRes.ok) {
+          const copy = networkRes.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }
+        return networkRes;
       });
     })
   );
