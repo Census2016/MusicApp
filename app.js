@@ -2,7 +2,6 @@ const DB_NAME = 'BlueWaveMusicDB';
 const DB_VERSION = 1;
 const STORE_TRACKS = 'tracks';
 const STORAGE_KEY = 'bluewave_playlists_v2';
-const APP_CACHE_NAME = 'bluewave-music-v13';
 
 let db = null;
 let playlists = [];
@@ -21,7 +20,7 @@ audio.preload = 'metadata';
 const previewAudio = new Audio();
 let activePreviewUrl = null;
 
-// --- IndexedDB Setup with Persistent Storage ---
+// --- IndexedDB Setup ---
 async function initDB() {
   if (navigator.storage && navigator.storage.persist) {
     try {
@@ -80,6 +79,18 @@ function deleteTrackBlobIfUnused(trackId) {
   tx.objectStore(STORE_TRACKS).delete(trackId);
 }
 
+// Verify whether a stored blob actually has readable bytes (catches revoked OS File handles)
+async function isBlobReadable(blob) {
+  if (!blob || typeof blob.size !== 'number' || blob.size === 0) return false;
+  try {
+    const slice = blob.slice(0, Math.min(16, blob.size));
+    const buf = await slice.arrayBuffer();
+    return buf && buf.byteLength > 0;
+  } catch {
+    return false;
+  }
+}
+
 // --- Playlist Persistence ---
 function loadPlaylists() {
   try {
@@ -132,27 +143,26 @@ function parseFileMetadata(fileName) {
   };
 }
 
-function getAudioDuration(blobOrFile) {
+function getAudioDuration(file) {
   return new Promise((resolve) => {
-    let settled = false;
     const tempAudio = document.createElement('audio');
-    const url = URL.createObjectURL(blobOrFile);
+    const url = URL.createObjectURL(file);
+    let settled = false;
 
-    const finish = (dur) => {
+    const finish = (val) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       URL.revokeObjectURL(url);
-      tempAudio.removeAttribute('src');
-      resolve(dur || 0);
+      resolve(val);
     };
 
     const timer = setTimeout(() => finish(0), 3000);
 
     tempAudio.preload = 'metadata';
+    tempAudio.src = url;
     tempAudio.onloadedmetadata = () => finish(tempAudio.duration);
     tempAudio.onerror = () => finish(0);
-    tempAudio.src = url;
   });
 }
 
@@ -164,7 +174,7 @@ function showToast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toast.classList.add('hidden');
-  }, 2800);
+  }, 3200);
 }
 
 // --- DOM Elements ---
@@ -229,6 +239,49 @@ function renderHome() {
   });
 }
 
+async function checkPlaylistOfflineHealth(pl) {
+  if (!pl || pl.tracks.length === 0) return;
+
+  const existingRecords = await getAllTrackRecords();
+  const byId = new Map(existingRecords.map((r) => [r.id, r]));
+  const byName = new Map();
+  for (const rec of existingRecords) {
+    if (rec && rec.name) {
+      byName.set(rec.name.toLowerCase(), rec);
+    }
+  }
+
+  let relinkedCount = 0;
+  let brokenCount = 0;
+
+  for (const track of pl.tracks) {
+    let rec = byId.get(track.id);
+    let ok = rec ? await isBlobReadable(rec.blob) : false;
+
+    if (!ok) {
+      const candidateName = (track.fileName || `${track.artist} - ${track.title}.mp3`).toLowerCase();
+      const matchedRec = byName.get(candidateName);
+      if (matchedRec && (await isBlobReadable(matchedRec.blob))) {
+        track.id = matchedRec.id;
+        relinkedCount++;
+        ok = true;
+      }
+    }
+
+    if (!ok) {
+      brokenCount++;
+    }
+  }
+
+  if (relinkedCount > 0) {
+    savePlaylists();
+  }
+
+  if (brokenCount > 0) {
+    showToast(`${brokenCount} ${brokenCount === 1 ? 'song needs' : 'songs need'} relinking. Tap + Folder to restore offline audio.`);
+  }
+}
+
 function openPlaylist(id) {
   currentPlaylistId = id;
   searchQuery = '';
@@ -245,6 +298,11 @@ function openPlaylist(id) {
   }
 
   renderPlaylistDetail();
+
+  const pl = playlists.find((p) => p.id === id);
+  if (pl) {
+    checkPlaylistOfflineHealth(pl);
+  }
 }
 
 function goHome() {
@@ -432,7 +490,7 @@ function attachDragReorder(handle, row, playlistId, fromIndex) {
   handle.addEventListener('pointerdown', onPointerDown);
 }
 
-// --- Importing Audio Files (Clones File Bytes into Persistent Blob) ---
+// --- Importing & Auto-Repairing Audio Files ---
 async function importFilesToPlaylist(files, targetPlaylistId = null) {
   const audioFiles = Array.from(files).filter(
     (f) =>
@@ -459,47 +517,73 @@ async function importFilesToPlaylist(files, targetPlaylistId = null) {
   showToast(`Importing ${audioFiles.length} ${audioFiles.length === 1 ? 'song' : 'songs'}...`);
 
   const existingRecords = await getAllTrackRecords();
-  const byFileName = new Map(existingRecords.map((r) => [r.name, r.id]));
-  let importedCount = 0;
+  const byFileName = new Map(existingRecords.map((r) => [r.name.toLowerCase(), r.id]));
+
+  let newlyAdded = 0;
+  let repairedCount = 0;
 
   for (const file of audioFiles) {
-    try {
-      const existingId = byFileName.get(file.name);
-      const id = existingId || generateId();
-      const meta = parseFileMetadata(file.name);
+    const lowerName = file.name.toLowerCase();
+    const matchingTrackInPl = pl.tracks.find(
+      (t) =>
+        (t.fileName && t.fileName.toLowerCase() === lowerName) ||
+        `${t.artist} - ${t.title}`.toLowerCase() === lowerName.replace(/\.[^/.]+$/, '')
+    );
 
-      // Copy actual audio bytes into a standalone Blob so Android cannot revoke OS File handles offline
-      const arrayBuffer = await file.arrayBuffer();
-      const storedBlob = new Blob([arrayBuffer], {
-        type: file.type || 'audio/mpeg'
-      });
+    const existingId =
+      (matchingTrackInPl && matchingTrackInPl.id) || byFileName.get(lowerName);
+    const id = existingId || generateId();
+    const meta = parseFileMetadata(file.name);
+    const duration = await getAudioDuration(file);
 
-      const duration = await getAudioDuration(storedBlob);
+    const buffer = await file.arrayBuffer();
+    const storedBlob = new Blob([buffer], { type: file.type || 'audio/mpeg' });
 
-      await saveTrackBlob({
-        id,
-        blob: storedBlob,
-        name: file.name
-      });
+    await saveTrackBlob({
+      id,
+      blob: storedBlob,
+      name: file.name
+    });
 
-      const alreadyInPl = pl.tracks.some((t) => t.id === id);
-      if (!alreadyInPl) {
-        pl.tracks.push({
-          id,
-          title: meta.title,
-          artist: meta.artist,
-          duration,
-          fileName: file.name
-        });
+    if (matchingTrackInPl) {
+      matchingTrackInPl.id = id;
+      matchingTrackInPl.fileName = file.name;
+      if (!matchingTrackInPl.duration && duration) {
+        matchingTrackInPl.duration = duration;
       }
-      importedCount++;
-    } catch (err) {
-      console.error(`Failed to import "${file.name}":`, err);
+      repairedCount++;
+    } else if (!pl.tracks.some((t) => t.id === id)) {
+      pl.tracks.push({
+        id,
+        title: meta.title,
+        artist: meta.artist,
+        duration,
+        fileName: file.name
+      });
+      newlyAdded++;
+    } else {
+      repairedCount++;
     }
+
+    // Relink any other playlists referencing the same filename
+    playlists.forEach((otherPl) => {
+      otherPl.tracks.forEach((t) => {
+        if (t.fileName && t.fileName.toLowerCase() === lowerName && t.id !== id) {
+          t.id = id;
+        }
+      });
+    });
   }
 
   savePlaylists();
-  showToast(`Added ${importedCount} ${importedCount === 1 ? 'song' : 'songs'} to "${pl.name}"`);
+
+  if (repairedCount > 0 && newlyAdded === 0) {
+    showToast(`Relinked ${repairedCount} offline ${repairedCount === 1 ? 'song' : 'songs'} in "${pl.name}"`);
+  } else if (repairedCount > 0) {
+    showToast(`Added ${newlyAdded} & relinked ${repairedCount} songs in "${pl.name}"`);
+  } else {
+    showToast(`Added ${newlyAdded} ${newlyAdded === 1 ? 'song' : 'songs'} to "${pl.name}"`);
+  }
 
   if (currentPlaylistId === pl.id) {
     renderPlaylistDetail();
@@ -564,7 +648,7 @@ async function importPlaylistsBackup(file) {
 
     const existingRecords = await getAllTrackRecords();
     const recordById = new Map(existingRecords.map((r) => [r.id, r]));
-    const recordByName = new Map(existingRecords.map((r) => [r.name, r]));
+    const recordByName = new Map(existingRecords.map((r) => [r.name.toLowerCase(), r]));
 
     let addedCount = 0;
 
@@ -575,8 +659,8 @@ async function importPlaylistsBackup(file) {
 
       const restoredTracks = item.tracks.map((t) => {
         let resolvedId = t.id;
-        if (!recordById.has(resolvedId) && t.fileName && recordByName.has(t.fileName)) {
-          resolvedId = recordByName.get(t.fileName).id;
+        if (!recordById.has(resolvedId) && t.fileName && recordByName.has(t.fileName.toLowerCase())) {
+          resolvedId = recordByName.get(t.fileName.toLowerCase()).id;
         }
         return {
           id: resolvedId || generateId(),
@@ -982,7 +1066,8 @@ async function upgradeApp() {
     }
 
     const coreFiles = ['./', './index.html', './style.css', './app.js', './manifest.json'];
-    const cache = await caches.open(APP_CACHE_NAME);
+    const targetCacheName = 'bluewave-music-v14';
+    const cache = await caches.open(targetCacheName);
 
     for (const file of coreFiles) {
       try {
@@ -1025,7 +1110,7 @@ function startPlaylistPlayback(playlistId, startIndex = 0, shuffle = false) {
     currentTrackIndex = startIndex;
   }
 
-  playTrackAtIndex(currentTrackIndex);
+  playTrackAtIndex(currentTrackIndex, 0);
 }
 
 function quickPlayAll() {
@@ -1049,25 +1134,59 @@ function quickPlayAll() {
 
   playbackQueue = allTracks;
   currentTrackIndex = 0;
-  playTrackAtIndex(0);
+  playTrackAtIndex(0, 0);
 }
 
-async function playTrackAtIndex(index) {
+async function playTrackAtIndex(index, failedAttempts = 0) {
   if (index < 0 || index >= playbackQueue.length) return;
+
+  // Prevent infinite loop when offline files were never cloned into IndexedDB
+  if (failedAttempts >= playbackQueue.length) {
+    updatePlayPauseIcon(false);
+    showToast('Offline audio files missing. Tap + Folder to relink your music.');
+    return;
+  }
+
   currentTrackIndex = index;
   const track = playbackQueue[currentTrackIndex];
 
-  const record = await getTrackBlob(track.id);
-  if (!record || !record.blob || record.blob.size === 0) {
-    showToast(`Audio file missing for "${track.title}". Re-import folder to relink.`);
-    playNext();
+  let record = await getTrackBlob(track.id);
+  let validBlob = record && (await isBlobReadable(record.blob)) ? record.blob : null;
+
+  // Auto-heal by matching filename in IndexedDB if track ID became stale
+  if (!validBlob) {
+    const allRecords = await getAllTrackRecords();
+    const candidateName = (track.fileName || `${track.artist} - ${track.title}.mp3`).toLowerCase();
+    for (const rec of allRecords) {
+      if (rec && rec.name && rec.name.toLowerCase() === candidateName && (await isBlobReadable(rec.blob))) {
+        validBlob = rec.blob;
+        track.id = rec.id;
+        const ownerPl = playlists.find((p) => p.id === track.playlistId);
+        if (ownerPl) {
+          const storedTrack = ownerPl.tracks.find((t) => t.title === track.title && t.artist === track.artist);
+          if (storedTrack) {
+            storedTrack.id = rec.id;
+            savePlaylists();
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  if (!validBlob) {
+    if (failedAttempts === 0) {
+      showToast(`Audio missing for "${track.title}". Skipping...`);
+    }
+    const nextIdx = (currentTrackIndex + 1) % playbackQueue.length;
+    playTrackAtIndex(nextIdx, failedAttempts + 1);
     return;
   }
 
   if (activeObjectUrl) {
     URL.revokeObjectURL(activeObjectUrl);
   }
-  activeObjectUrl = URL.createObjectURL(record.blob);
+  activeObjectUrl = URL.createObjectURL(validBlob);
 
   audio.src = activeObjectUrl;
   if (playerTitle) playerTitle.textContent = track.title;
@@ -1107,7 +1226,7 @@ function togglePlayPause() {
 function playNext() {
   if (playbackQueue.length === 0) return;
   const nextIdx = (currentTrackIndex + 1) % playbackQueue.length;
-  playTrackAtIndex(nextIdx);
+  playTrackAtIndex(nextIdx, 0);
 }
 
 function playPrev() {
@@ -1118,7 +1237,7 @@ function playPrev() {
   }
   const prevIdx =
     (currentTrackIndex - 1 + playbackQueue.length) % playbackQueue.length;
-  playTrackAtIndex(prevIdx);
+  playTrackAtIndex(prevIdx, 0);
 }
 
 function updatePlayPauseIcon(isPlaying) {
