@@ -2,6 +2,7 @@ const DB_NAME = 'BlueWaveMusicDB';
 const DB_VERSION = 1;
 const STORE_TRACKS = 'tracks';
 const STORAGE_KEY = 'bluewave_playlists_v2';
+const APP_CACHE_NAME = 'bluewave-music-v13';
 
 let db = null;
 let playlists = [];
@@ -20,8 +21,14 @@ audio.preload = 'metadata';
 const previewAudio = new Audio();
 let activePreviewUrl = null;
 
-// --- IndexedDB Setup ---
-function initDB() {
+// --- IndexedDB Setup with Persistent Storage ---
+async function initDB() {
+  if (navigator.storage && navigator.storage.persist) {
+    try {
+      await navigator.storage.persist();
+    } catch {}
+  }
+
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = (e) => {
@@ -125,21 +132,27 @@ function parseFileMetadata(fileName) {
   };
 }
 
-function getAudioDuration(file) {
+function getAudioDuration(blobOrFile) {
   return new Promise((resolve) => {
+    let settled = false;
     const tempAudio = document.createElement('audio');
-    const url = URL.createObjectURL(file);
+    const url = URL.createObjectURL(blobOrFile);
+
+    const finish = (dur) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      tempAudio.removeAttribute('src');
+      resolve(dur || 0);
+    };
+
+    const timer = setTimeout(() => finish(0), 3000);
+
     tempAudio.preload = 'metadata';
+    tempAudio.onloadedmetadata = () => finish(tempAudio.duration);
+    tempAudio.onerror = () => finish(0);
     tempAudio.src = url;
-    tempAudio.onloadedmetadata = () => {
-      const dur = tempAudio.duration;
-      URL.revokeObjectURL(url);
-      resolve(dur);
-    };
-    tempAudio.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve(0);
-    };
   });
 }
 
@@ -419,7 +432,7 @@ function attachDragReorder(handle, row, playlistId, fromIndex) {
   handle.addEventListener('pointerdown', onPointerDown);
 }
 
-// --- Importing Audio Files ---
+// --- Importing Audio Files (Clones File Bytes into Persistent Blob) ---
 async function importFilesToPlaylist(files, targetPlaylistId = null) {
   const audioFiles = Array.from(files).filter(
     (f) =>
@@ -447,33 +460,46 @@ async function importFilesToPlaylist(files, targetPlaylistId = null) {
 
   const existingRecords = await getAllTrackRecords();
   const byFileName = new Map(existingRecords.map((r) => [r.name, r.id]));
+  let importedCount = 0;
 
   for (const file of audioFiles) {
-    const existingId = byFileName.get(file.name);
-    const id = existingId || generateId();
-    const meta = parseFileMetadata(file.name);
-    const duration = await getAudioDuration(file);
+    try {
+      const existingId = byFileName.get(file.name);
+      const id = existingId || generateId();
+      const meta = parseFileMetadata(file.name);
 
-    await saveTrackBlob({
-      id,
-      blob: file,
-      name: file.name
-    });
-
-    const alreadyInPl = pl.tracks.some((t) => t.id === id);
-    if (!alreadyInPl) {
-      pl.tracks.push({
-        id,
-        title: meta.title,
-        artist: meta.artist,
-        duration,
-        fileName: file.name
+      // Copy actual audio bytes into a standalone Blob so Android cannot revoke OS File handles offline
+      const arrayBuffer = await file.arrayBuffer();
+      const storedBlob = new Blob([arrayBuffer], {
+        type: file.type || 'audio/mpeg'
       });
+
+      const duration = await getAudioDuration(storedBlob);
+
+      await saveTrackBlob({
+        id,
+        blob: storedBlob,
+        name: file.name
+      });
+
+      const alreadyInPl = pl.tracks.some((t) => t.id === id);
+      if (!alreadyInPl) {
+        pl.tracks.push({
+          id,
+          title: meta.title,
+          artist: meta.artist,
+          duration,
+          fileName: file.name
+        });
+      }
+      importedCount++;
+    } catch (err) {
+      console.error(`Failed to import "${file.name}":`, err);
     }
   }
 
   savePlaylists();
-  showToast(`Added ${audioFiles.length} ${audioFiles.length === 1 ? 'song' : 'songs'} to "${pl.name}"`);
+  showToast(`Added ${importedCount} ${importedCount === 1 ? 'song' : 'songs'} to "${pl.name}"`);
 
   if (currentPlaylistId === pl.id) {
     renderPlaylistDetail();
@@ -956,9 +982,7 @@ async function upgradeApp() {
     }
 
     const coreFiles = ['./', './index.html', './style.css', './app.js', './manifest.json'];
-    const cacheNames = await caches.keys();
-    const targetCacheName = cacheNames[0] || 'bluewave-music-v12';
-    const cache = await caches.open(targetCacheName);
+    const cache = await caches.open(APP_CACHE_NAME);
 
     for (const file of coreFiles) {
       try {
@@ -1034,7 +1058,7 @@ async function playTrackAtIndex(index) {
   const track = playbackQueue[currentTrackIndex];
 
   const record = await getTrackBlob(track.id);
-  if (!record || !record.blob) {
+  if (!record || !record.blob || record.blob.size === 0) {
     showToast(`Audio file missing for "${track.title}". Re-import folder to relink.`);
     playNext();
     return;

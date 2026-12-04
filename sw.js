@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bluewave-music-v12';
+const CACHE_NAME = 'bluewave-music-v13';
 const RELATIVE_ASSETS = [
   './',
   './index.html',
